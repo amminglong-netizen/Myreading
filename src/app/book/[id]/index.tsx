@@ -1,0 +1,299 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BooksRepo, ChaptersRepo, ProgressRepo } from '@/storage/repositories';
+import type { Book, ChapterMeta, Progress } from '@/storage/models';
+import { useJobs, useLibrary } from '@/stores';
+import { deleteBook, redetectChapters, reprocessBook, retryBook } from '@/services/processing';
+import { BookCover } from '@/ui/BookCover';
+import { Badge, Button, Card, Divider, EmptyState, IconButton, ProgressBar, Row, Sheet, Txt } from '@/ui/components';
+import { formatBytes, formatCount, formatPercent, readingMinutes, relativeTime } from '@/ui/format';
+import { radius, space, useAppColors } from '@/ui/theme';
+
+export default function BookDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const c = useAppColors();
+  const insets = useSafeAreaInsets();
+  const job = useJobs((s) => s.jobs[id]);
+  const [book, setBook] = useState<Book | null>(null);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [current, setCurrent] = useState<ChapterMeta | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState('');
+  const [author, setAuthor] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
+
+  const load = useCallback(async () => {
+    const b = await BooksRepo.get(id);
+    if (!b) {
+      setMissing(true);
+      return;
+    }
+    setBook(b);
+    const p = await ProgressRepo.get(id);
+    setProgress(p);
+    if (p && b.status === 'ready') {
+      const chs = await ChaptersRepo.listMeta(id);
+      setCurrent(chs.find((ch) => ch.id === p.chapterId) ?? chs[p.chapterIdx] ?? null);
+    } else setCurrent(null);
+  }, [id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
+  // Live refresh while the book is processing (library store changes come from the processing service).
+  useEffect(
+    () =>
+      useLibrary.subscribe((state, prev) => {
+        const a = state.books.find((b) => b.id === id);
+        const b = prev.books.find((x) => x.id === id);
+        if (a?.status !== b?.status || a?.chapterCount !== b?.chapterCount || a?.coverPath !== b?.coverPath || a?.title !== b?.title) void load();
+      }),
+    [id, load],
+  );
+
+  if (missing) {
+    return <EmptyState icon="trash-outline" title="Sách không còn tồn tại" message="Có thể sách đã bị xoá." action={<Button title="Về thư viện" onPress={() => router.dismissTo('/')} />} />;
+  }
+  if (!book) return <View style={{ flex: 1, backgroundColor: c.bg }} />;
+
+  const run = async (key: string, fn: () => Promise<unknown>) => {
+    setBusy(key);
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      Alert.alert('Không thực hiện được', e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveInfo = () =>
+    run('info', async () => {
+      const t = title.trim();
+      if (!t) throw new Error('Tên truyện không được để trống.');
+      await BooksRepo.update(book.id, { title: t, author: author.trim() || null });
+      await useLibrary.getState().reload();
+      setEditing(false);
+    });
+
+  const confirmDelete = () =>
+    Alert.alert('Xoá sách?', `“${book.title}” cùng tiến độ đọc và dấu trang sẽ bị xoá khỏi máy. Không thể hoàn tác.`, [
+      { text: 'Huỷ', style: 'cancel' },
+      {
+        text: 'Xoá',
+        style: 'destructive',
+        onPress: async () => {
+          await deleteBook(book.id);
+          router.dismissTo('/');
+        },
+      },
+    ]);
+
+  const confirmRedetect = () =>
+    Alert.alert(
+      'Nhận diện lại chương?',
+      'Các chỉnh sửa chương thủ công sẽ bị thay bằng kết quả tự động. Dấu trang và vị trí đọc được giữ gần đúng vị trí cũ.',
+      [
+        { text: 'Huỷ', style: 'cancel' },
+        { text: 'Nhận diện lại', onPress: () => run('redetect', () => redetectChapters(book.id)) },
+      ],
+    );
+
+  const confirmReimport = () =>
+    Alert.alert('Nhập lại từ tệp gốc?', 'Ứng dụng sẽ trích xuất lại toàn bộ văn bản từ bản sao đã lưu của tệp. Việc này có thể mất vài phút với sách lớn.', [
+      { text: 'Huỷ', style: 'cancel' },
+      {
+        text: 'Nhập lại',
+        onPress: () =>
+          run('reimport', async () => {
+            await reprocessBook(book.id);
+            router.push('/processing');
+          }),
+      },
+    ]);
+
+  const confirmReset = () =>
+    Alert.alert('Đặt lại tiến độ?', 'Vị trí đọc và trạng thái đã đọc của các chương sẽ được xoá.', [
+      { text: 'Huỷ', style: 'cancel' },
+      { text: 'Đặt lại', style: 'destructive', onPress: () => run('reset', () => ProgressRepo.reset(book.id).then(() => useLibrary.getState().reload())) },
+    ]);
+
+  const ready = book.status === 'ready';
+  const processing = ['queued', 'extracting', 'detecting', 'ocr'].includes(book.status);
+
+  return (
+    <>
+      <Stack.Screen
+        options={{
+          title: '',
+          headerRight: () => (
+            <IconButton
+              name={book.favorite ? 'star' : 'star-outline'}
+              label={book.favorite ? 'Bỏ yêu thích' : 'Yêu thích'}
+              color={c.accent}
+              onPress={() =>
+                run('fav', async () => {
+                  await BooksRepo.update(book.id, { favorite: !book.favorite });
+                  await useLibrary.getState().reload();
+                })
+              }
+            />
+          ),
+        }}
+      />
+      <ScrollView style={{ flex: 1, backgroundColor: c.bg }} contentContainerStyle={{ padding: space.lg, paddingBottom: insets.bottom + space.xxl, gap: space.lg }}>
+        <View style={styles.hero}>
+          <BookCover title={book.title} author={book.author} coverPath={book.coverPath} width={120} format={book.format} />
+          <View style={{ flex: 1, gap: 6 }}>
+            <Txt variant="title" selectable>
+              {book.title}
+            </Txt>
+            <Txt variant="callout" color={c.textSecondary}>
+              {book.author ?? 'Chưa rõ tác giả'}
+            </Txt>
+            <Button compact kind="ghost" title="Sửa tên / tác giả" icon="create-outline" style={{ alignSelf: 'flex-start', paddingHorizontal: 0 }} onPress={() => { setTitle(book.title); setAuthor(book.author ?? ''); setEditing(true); }} />
+          </View>
+        </View>
+
+        {ready ? (
+          <Card style={{ gap: space.md }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+              <Txt variant="label">Tiến độ</Txt>
+              <Txt variant="caption">{progress ? relativeTime(progress.updatedAt) : 'Chưa đọc'}</Txt>
+            </View>
+            <ProgressBar value={progress?.percent ?? 0} height={6} />
+            <Txt variant="callout">
+              {formatPercent(progress?.percent ?? 0)}
+              {current ? ` · ${current.title}` : ''}
+            </Txt>
+            <Button title={progress ? 'Đọc tiếp' : 'Bắt đầu đọc'} icon="book-outline" onPress={() => router.push({ pathname: '/reader/[id]', params: { id: book.id } })} />
+          </Card>
+        ) : null}
+
+        {processing ? (
+          <Card style={{ gap: space.sm }}>
+            <Txt variant="headline">Đang xử lý…</Txt>
+            {job && job.total > 0 ? <ProgressBar value={job.done / job.total} /> : null}
+            <Txt variant="caption">{job?.message ?? book.statusDetail ?? 'Ebook đang được phân tích.'}</Txt>
+            <Button compact kind="secondary" title="Xem tiến trình" onPress={() => router.push('/processing')} />
+          </Card>
+        ) : null}
+
+        {book.status === 'error' ? (
+          <Card style={{ gap: space.sm, borderColor: c.danger }}>
+            <Txt variant="headline" color={c.danger}>
+              Không xử lý được ebook
+            </Txt>
+            <Txt variant="callout">{book.error ?? 'Lỗi không xác định.'}</Txt>
+            <View style={{ flexDirection: 'row', gap: space.sm }}>
+              <Button compact title="Thử lại" icon="refresh" onPress={() => { retryBook(book.id); router.push('/processing'); }} />
+              <Button compact kind="secondary" title="Nhập lại từ đầu" onPress={confirmReimport} />
+            </View>
+          </Card>
+        ) : null}
+
+        {book.status === 'needs_ocr' || book.status === 'ocr_review' ? (
+          <Card style={{ gap: space.sm }}>
+            <Txt variant="headline">{book.status === 'ocr_review' ? 'Kết quả OCR chờ kiểm tra' : 'PDF dạng ảnh (scan)'}</Txt>
+            <Txt variant="callout" color={c.textSecondary}>
+              {book.status === 'ocr_review'
+                ? 'Hãy xem lại văn bản nhận dạng được trước khi lưu thành chương.'
+                : 'Tệp không có lớp chữ nên không thể trích xuất văn bản trực tiếp. Dùng OCR để nhận dạng chữ tiếng Việt/Anh từ ảnh trang.'}
+            </Txt>
+            {book.error ? <Txt variant="caption" color={c.danger}>{book.error}</Txt> : null}
+            <Button title={book.status === 'ocr_review' ? 'Kiểm tra kết quả OCR' : 'Chạy OCR'} icon="scan-outline" onPress={() => router.push({ pathname: '/book/[id]/ocr', params: { id: book.id } })} />
+          </Card>
+        ) : null}
+
+        {book.warnings.length > 0 && ready ? (
+          <Card style={{ gap: space.sm }}>
+            <Txt variant="label">Ghi chú khi phân tích</Txt>
+            {book.warnings.slice(0, 6).map((w, i) => (
+              <Txt key={i} variant="caption">
+                • {w.message}
+              </Txt>
+            ))}
+            {book.warnings.length > 6 ? <Txt variant="caption">… và {book.warnings.length - 6} ghi chú khác</Txt> : null}
+          </Card>
+        ) : null}
+
+        <Card style={{ padding: 0, overflow: 'hidden' }}>
+          {ready ? (
+            <>
+              <Row icon="list-outline" title="Mục lục" subtitle={`${formatCount(book.chapterCount)} chương`} onPress={() => router.push({ pathname: '/book/[id]/toc', params: { id: book.id } })} />
+              <Divider inset={54} />
+              <Row icon="bookmark-outline" title="Dấu trang & đánh dấu" onPress={() => router.push({ pathname: '/book/[id]/bookmarks', params: { id: book.id } })} />
+              <Divider inset={54} />
+              <Row icon="git-merge-outline" title="Chỉnh sửa chương" subtitle="Đổi tên, gộp, tách, thêm, xoá chương" onPress={() => router.push({ pathname: '/book/[id]/edit', params: { id: book.id } })} />
+              <Divider inset={54} />
+              {book.format === 'pdf' && book.warnings.some((w) => w.message.includes('không có lớp chữ')) ? (
+                <>
+                  <Row icon="scan-outline" title="OCR các trang thiếu chữ" onPress={() => router.push({ pathname: '/book/[id]/ocr', params: { id: book.id } })} />
+                  <Divider inset={54} />
+                </>
+              ) : null}
+              <Row icon="sparkles-outline" title="Nhận diện lại chương" subtitle="Dùng văn bản đã lưu, không cần đọc lại tệp" onPress={confirmRedetect} right={busy === 'redetect' ? <Badge text="Đang chạy" tone="accent" /> : undefined} />
+              <Divider inset={54} />
+            </>
+          ) : null}
+          <Row icon="refresh-outline" title="Nhập lại từ tệp gốc" onPress={confirmReimport} />
+          {ready ? (
+            <>
+              <Divider inset={54} />
+              <Row icon="arrow-undo-outline" title="Đặt lại tiến độ đọc" onPress={confirmReset} />
+            </>
+          ) : null}
+          <Divider inset={54} />
+          <Row icon="trash-outline" title="Xoá sách" destructive onPress={confirmDelete} />
+        </Card>
+
+        <Card style={{ gap: 10 }}>
+          <Txt variant="label">Thông tin tệp</Txt>
+          <Info label="Tên tệp" value={book.fileName} />
+          <Info label="Định dạng" value={book.format.toUpperCase()} />
+          <Info label="Dung lượng" value={formatBytes(book.fileSize)} />
+          {book.pageCount ? <Info label="Số trang" value={formatCount(book.pageCount)} /> : null}
+          {ready ? <Info label="Số chương" value={formatCount(book.chapterCount)} /> : null}
+          {ready ? <Info label="Độ dài" value={`${formatCount(book.totalChars)} ký tự · ~${readingMinutes(book.totalChars)}`} /> : null}
+          <Info label="Đã thêm" value={new Date(book.createdAt).toLocaleDateString('vi-VN')} />
+          <Info label="Đọc gần nhất" value={relativeTime(book.lastReadAt)} />
+        </Card>
+      </ScrollView>
+
+      <Sheet visible={editing} onClose={() => setEditing(false)} title="Sửa thông tin sách">
+        <View style={{ paddingHorizontal: space.lg, gap: space.md }}>
+          <Txt variant="caption">Tên truyện</Txt>
+          <TextInput value={title} onChangeText={setTitle} style={[styles.input, { backgroundColor: c.surfaceAlt, color: c.text }]} placeholder="Tên truyện" placeholderTextColor={c.textTertiary} />
+          <Txt variant="caption">Tác giả</Txt>
+          <TextInput value={author} onChangeText={setAuthor} style={[styles.input, { backgroundColor: c.surfaceAlt, color: c.text }]} placeholder="Tác giả (không bắt buộc)" placeholderTextColor={c.textTertiary} />
+          <Button title="Lưu" onPress={saveInfo} loading={busy === 'info'} />
+        </View>
+      </Sheet>
+    </>
+  );
+}
+
+function Info({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.info}>
+      <Txt variant="caption" style={{ width: 110 }}>
+        {label}
+      </Txt>
+      <Txt variant="callout" style={{ flex: 1 }} selectable>
+        {value}
+      </Txt>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  hero: { flexDirection: 'row', gap: space.lg, alignItems: 'flex-start' },
+  info: { flexDirection: 'row', alignItems: 'flex-start' },
+  input: { borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: 12, fontSize: 16 },
+});

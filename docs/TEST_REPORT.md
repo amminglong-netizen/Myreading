@@ -1,0 +1,62 @@
+# Báo cáo kiểm thử
+
+Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrome (Playwright 1.63)
+
+## Tổng hợp
+
+| Bộ kiểm tra | Lệnh | Kết quả |
+| --- | --- | --- |
+| TypeScript strict | `npm run typecheck` | ✅ 0 lỗi (app + tests) |
+| ESLint (expo + react-hooks/React Compiler rules) | `npx expo lint` | ✅ 0 lỗi, 0 cảnh báo |
+| Unit test engine (`tests/core.test.ts`) | `npm test` | ✅ 54/54 |
+| PDF thật end-to-end (`tests/pdf.integration.test.ts`) | `npm test` | ✅ 13/13 |
+| Ứng dụng + SQLite + dịch vụ (`tests/app.integration.test.ts`) | `npm test` | ✅ 13/13 |
+| Runtime đọc truyện trong Chrome (`tests/browser/reader.browser.mjs`) | `npm run test:browser` | ✅ 17/17 |
+| Đóng gói Metro → Hermes bytecode iOS + Android | `npx expo export -p ios -p android` | ✅ iOS 9,4 MB · Android 9,6 MB |
+| expo-doctor | `npx expo-doctor` | 18/20 (2 mục cần mạng tới exp.host, không phải lỗi dự án) |
+
+**Tổng: 97 test tự động, tất cả đạt.**
+
+## Cách kiểm thử
+
+- **PDF thật**: `tests/fixtures/make_pdfs.py` sinh bộ PDF bằng reportlab (font DejaVu có dấu tiếng Việt, font CID Trung Quốc,
+  ảnh scan). Mỗi đoạn văn mang một mã duy nhất `(cXpY)`; test chứng minh **mỗi đoạn xuất hiện đúng một lần, đúng chương,
+  đúng thứ tự, không bị dính vào đoạn khác**.
+- PDF đi qua **đúng runtime chạy trong WebView của app** (`pdfEngine.js` + pdf.js), chạy trong Node.
+- Tầng ứng dụng dùng **SQLite thật** (`node:sqlite`) và file system thật (thư mục tạm); "tắt app" = nạp lại toàn bộ module với cùng tệp CSDL.
+- Runtime đọc truyện chạy trong **Chrome thật** khung 390×844 có cảm ứng (giống iPhone), mô phỏng cầu nối React Native.
+
+## Đối chiếu 14 trường hợp yêu cầu
+
+| # | Trường hợp | Test | Kết quả |
+| --- | --- | --- | --- |
+| 1 | PDF có text layer | `vi_text.pdf` – 8 chương “Chương N: Tên”, tên chương, số chương | ✅ |
+| 2 | PDF scan hình ảnh | `scanned.pdf` → trạng thái *Cần OCR*; OCR lỗi → báo nguyên nhân, **không tạo nội dung**; kết quả OCR đã duyệt → chương; loại trang hỏng | ✅ (luồng OCR thật trên máy: xem giới hạn) |
+| 3 | PDF hàng trăm trang | `hundreds.pdf` – 224 trang, 60 chương “Chương 001”, 1.800 đoạn | ✅ |
+| 4 | PDF hàng nghìn trang | `thousands.pdf` – 1.185 trang, 400 chương: trích xuất 2,4 s, tách chương 0,14 s | ✅ |
+| 5 | PDF nhiều chương | 400 chương; mục lục ảo hoá | ✅ |
+| 6 | PDF không có tiêu đề chương rõ | `no_headings.pdf` → tự chia “Phần N” + cảnh báo, không mất đoạn; PDF dùng bookmark → chương theo bookmark | ✅ |
+| 7 | PDF tiếng Việt có dấu | NFC, dấu tách rời, kiểm tra từ có dấu còn nguyên; phát hiện mã TCVN3 cũ | ✅ |
+| 8 | PDF có header/footer | tên sách lặp đầu trang + “Trang N” bị loại; tiêu đề chương thật được giữ | ✅ |
+| 9 | PDF nhiều cột | `two_columns.pdf` – đọc cột trái trước cột phải, tiêu đề tràn hai cột | ✅ |
+| 10 | Nội dung bị ngắt dòng | ghép dòng trong đoạn, qua ranh giới trang/cột, sửa gạch nối “extraordi- nary” | ✅ |
+| 11 | Chuyển đổi hai chế độ đọc | lật trang → cuộn → lật trang giữ vị trí (±1 đoạn đầu trang); đổi cỡ chữ giữ vị trí | ✅ |
+| 12 | Copy đoạn văn dài | lấy vùng chọn → offset chính xác; chọn qua nhiều đoạn giữ dấu và xuống dòng; không lẫn tiêu đề/giao diện; highlight không làm đổi văn bản copy | ✅ |
+| 13 | Đóng app và khôi phục vị trí | lưu tiến độ → khởi động lại → đúng chương/đoạn/ký tự/trang; import bị ngắt giữa chừng → **tiếp tục từ trang đã lưu**, đủ 1.800/1.800 đoạn | ✅ |
+| 14 | Xoá và import lại | xoá sạch dòng CSDL + tệp; nhập lại bình thường; phát hiện nhập trùng + cho phép nhập bản thứ hai | ✅ |
+
+## Các kiểm thử khác
+- Nhận diện tiêu đề: 13 mẫu (Việt/Anh/Trung/La Mã/chữ số Việt), quyển + chương, “Lời mở đầu”, “Ngoại truyện”, không nhận nhầm câu văn bắt đầu bằng “Chương …”.
+- Bỏ trang **mục lục có sẵn** trong PDF (không tạo chương rỗng), nhãn quyển, dòng tên chương nằm dòng dưới (“CHƯƠNG 1” / “TIÊN LỘ”), cảnh báo nhảy số chương.
+- Gộp/tách/thêm/xoá chương: dấu trang & vị trí đọc đi theo văn bản; gộp giữ lại tiêu đề cũ thành đoạn văn (không mất chữ).
+- Nhận diện lại chương: dấu trang được định vị lại theo trích đoạn.
+- EPUB (NCX + anchor trong cùng tệp), DOCX (style Heading), TXT (UTF-8 BOM, UTF-16, cp1252 + cảnh báo, đoạn cách dòng trống / ngắt cứng).
+- Runtime đọc: không dòng nào bị cắt giữa hai trang; vuốt trái/phải; chạm cạnh lật trang, chạm giữa hiện menu; cuộn dọc nối chương và chỉ giữ 3 chương trong DOM;
+  hướng lật phải→trái; giao diện AMOLED; chương 3.000 đoạn (891 trang) tải + nhảy vị trí ~0,5 s.
+- PDF hỏng → lỗi rõ “Tệp PDF bị hỏng hoặc không đúng định dạng”.
+
+## Giới hạn của đợt kiểm thử này
+- Môi trường build không có Xcode/Android SDK nên **chưa chạy trên iPhone/Android thật hay simulator**. Đã xác minh: typecheck, lint,
+  bundle Hermes cho cả hai nền tảng, toàn bộ engine trong Node + Chrome. Cần thử trên máy thật theo checklist ở `docs/BUILD.md`.
+- WebView trên iOS là WebKit, test chạy trên Chrome (Blink): CSS columns, `caretRangeFromPoint`, Selection API tương thích nhưng nên xác nhận trên iPhone.
+- OCR thật (tesseract.js tải từ CDN, render canvas) không chạy được trong Node; mới kiểm tra luồng lỗi và luồng duyệt/lưu kết quả.

@@ -1,0 +1,56 @@
+# Tính năng
+
+## Đã hoàn thiện
+
+**Nhập ebook**
+- Chọn nhiều tệp từ Files (iOS) / bộ nhớ (Android); PDF, EPUB, TXT, DOCX.
+- Sao chép vào app để đọc offline; hiển thị tên, dung lượng, số trang; phát hiện nhập trùng (MD5).
+- Hàng đợi xử lý có tiến độ từng trang, huỷ, thử lại, tự tiếp tục sau khi app bị tắt.
+- Xoá sách (kèm tệp), nhập lại từ tệp gốc, nhận diện lại chương từ văn bản đã lưu.
+
+**PDF Parsing**
+- Trích xuất văn bản (pdf.js, offline, có CMap CJK), metadata tên/tác giả, bìa từ trang 1, bookmark PDF.
+- Dựng dòng, phát hiện 2 cột, bỏ header/footer/số trang, ghép đoạn qua trang, sửa gạch nối, NFC tiếng Việt.
+- Nhận diện chương: Chương/Chapter/第…章/Hồi/Quyển–Chương/Lời mở đầu…, số Ả Rập/La Mã/Hán/chữ Việt, bookmark PDF, số trơn, tự chia phần.
+- Báo lỗi rõ: PDF mật khẩu, PDF hỏng, tệp rỗng, bảng mã tiếng Việt cũ (TCVN3/VNI).
+
+**PDF scan / OCR**
+- Tự phát hiện PDF không có lớp chữ; OCR Việt + Anh / chỉ Việt / chỉ Anh; giữ thứ tự trang.
+- Màn hình kiểm tra: độ tin cậy từng trang, sửa chữ, bật/tắt trang; trang kém bị loại mặc định; không lưu nếu không còn trang hợp lệ.
+- OCR riêng các trang thiếu chữ trong PDF hỗn hợp.
+
+**Đọc**
+- Lật trang (phân trang theo màn hình, tự dàn lại khi đổi chữ/xoay máy, vuốt có hiệu ứng, chạm cạnh, hướng trái→phải / phải→trái).
+- Cuộn dọc (tải dần, tự sang chương sau/trước, giữ tối đa 3 chương trong bộ nhớ).
+- Chuyển chế độ giữ nguyên vị trí; khôi phục vị trí chính xác đến ký tự.
+- Thanh đọc: tên truyện, tên chương, trang x/y, % toàn sách, chương trước/sau, mục lục, giao diện, dấu trang, sao chép.
+- Giữ màn hình sáng khi đọc (tuỳ chọn).
+
+**Copy**
+- Chọn văn bản gốc của iOS/Android (một phần, Chọn tất cả, Sao chép) — không chặn.
+- Thanh nổi Sao chép / Đánh dấu khi đang chọn; Sao chép chương; sao chép 5 hoặc 20 chương (giới hạn 500.000 ký tự).
+- Giữ dấu tiếng Việt và xuống dòng; không lẫn thành phần giao diện.
+
+**Tuỳ chỉnh**: 6 phông hệ thống có đủ dấu, cỡ chữ 12–36, độ đậm 300–700, giãn dòng, giãn chữ, cách đoạn, căn trái/đều, thụt đầu dòng, lề ngang/dọc, 4 giao diện, khôi phục mặc định. Lưu trên máy.
+
+**Thư viện**: bìa, tên, tác giả, số chương, số trang, tiến độ, lần đọc gần nhất; tìm kiếm không dấu; sắp xếp đọc gần đây / mới thêm / tên; lọc tất cả / đang đọc / chưa đọc / đã xong / yêu thích; Đọc tiếp; kệ Yêu thích & Mới thêm; sửa tên + tác giả.
+
+**Mục lục & chỉnh sửa chương**: danh sách ảo hoá (hàng nghìn chương), tìm theo tên/số, đã đọc/chưa đọc, chương hiện tại; đổi tên, gộp, tách tại đoạn bất kỳ, thêm chương thủ công, xoá ranh giới sai (không mất chữ), xoá cả nội dung (xác nhận).
+
+**Dấu trang & tiến độ**: dấu trang, highlight, ghi chú, sao chép trích đoạn, nhảy tới vị trí; lưu chương/đoạn/ký tự/trang/offset cuộn/%/thời điểm; ghi SQLite WAL, lưu ngay khi app vào nền.
+
+## Chưa hoàn thiện / giới hạn
+
+| Hạng mục | Tình trạng |
+| --- | --- |
+| Chạy thử trên thiết bị thật | Chưa thực hiện trong môi trường build (không có Xcode/Android SDK). Code đã typecheck, lint, bundle Hermes cho iOS + Android và chạy toàn bộ test engine. |
+| OCR offline hoàn toàn | Lần đầu cần Internet để tải tesseract.js + dữ liệu `vie`/`eng` (~10–20 MB) từ jsDelivr; sau đó dùng bộ đệm của WebView. Chưa đóng gói sẵn mô hình vào app. |
+| OCR thật end-to-end | Chưa chạy được trong môi trường test (không có canvas/WebView); cần thử trên máy. |
+| Bảng mã TCVN3/VNI | Chỉ phát hiện và cảnh báo, chưa chuyển đổi sang Unicode. |
+| PDF có mật khẩu | Báo lỗi rõ ràng, chưa hỗ trợ nhập mật khẩu. |
+| Đồng bộ đám mây (Supabase/PostgreSQL) | Không triển khai (ứng dụng cá nhân, offline). Schema sẵn sàng mở rộng. |
+| Tablet | Chạy được, bố cục co giãn; chưa có chế độ hai trang song song. |
+| Phông chữ | Dùng phông hệ thống; chưa nhúng phông tuỳ chọn (Literata, Bookerly…). |
+| Hình ảnh trong EPUB/PDF | Chỉ hiển thị văn bản (giữ alt text). |
+| CMap CJK hiếm | Đã nhúng các CMap phổ biến (GB/CNS/JIS/KS UCS2/UTF16…); PDF dùng CMap khác có thể mất chữ ở font đó → trang được đánh dấu để OCR. |
+| Mở trình đọc từ màn Dấu trang khi đang đọc | Mở thêm một màn đọc mới trên ngăn xếp (vẫn đúng vị trí, nút Quay lại về màn trước). |

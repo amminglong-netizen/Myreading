@@ -1,0 +1,806 @@
+/**
+ * Reader screen — Reader Engine host.
+ * The text lives in a WebView (native selection + CSS pagination); this screen owns
+ * data loading, chapter navigation, progress persistence, bookmarks and the chrome UI.
+ */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { WebView, type WebViewHandle, type WebViewMessageEvent } from '@/ui/WebViewCompat';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import { BookmarksRepo, BooksRepo, ChaptersRepo, ProgressRepo } from '@/storage/repositories';
+import type { Book, Bookmark, Chapter, ChapterMeta } from '@/storage/models';
+import { useLibrary, useSettings } from '@/stores';
+import { READER_HTML } from '@/reader/readerHtml';
+import { runtimeSettings, THEMES } from '@/reader/settings';
+import { ReadingSettingsPanel } from '@/reader/ReadingSettingsPanel';
+import { TocList } from '@/ui/TocList';
+import { Button, EmptyState, IconButton, ProgressBar, Sheet } from '@/ui/components';
+import { formatPercent } from '@/ui/format';
+import { space } from '@/ui/theme';
+
+interface Anchor {
+  ch: number;
+  id: string;
+  i: number;
+  off: number;
+}
+
+interface PositionMsg {
+  type: 'position';
+  anchor: Anchor;
+  page: number;
+  pages: number;
+  chapterProgress: number;
+  scrollY: number;
+  atEnd: boolean;
+}
+
+type SheetKind = 'settings' | 'toc' | 'more' | 'copy' | 'mark' | null;
+
+const COPY_LIMIT_CHARS = 500_000;
+
+function chapterText(ch: Chapter): string {
+  return [ch.title, ...ch.paragraphs].join('\n\n');
+}
+
+export default function ReaderScreen() {
+  const params = useLocalSearchParams<{ id: string; chapter?: string; paragraph?: string; offset?: string }>();
+  const bookId = params.id;
+  const insets = useSafeAreaInsets();
+  const settings = useSettings((s) => s.settings);
+  const updateSettings = useSettings((s) => s.update);
+  const theme = THEMES[settings.theme];
+
+  const [book, setBook] = useState<Book | null>(null);
+  const [metas, setMetas] = useState<ChapterMeta[]>([]);
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [webReady, setWebReady] = useState(false);
+  const [contentShown, setContentShown] = useState(false);
+  const [chrome, setChrome] = useState(false);
+  const [sheet, setSheet] = useState<SheetKind>(null);
+  const [hasSelection, setHasSelection] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [pos, setPos] = useState<{ idx: number; page: number; pages: number; chapterProgress: number; percent: number; anchor: Anchor | null }>({
+    idx: 0, page: 0, pages: 1, chapterProgress: 0, percent: 0, anchor: null,
+  });
+  const [markTarget, setMarkTarget] = useState<Bookmark | null>(null);
+
+  const web = useRef<WebViewHandle>(null);
+  const seq = useRef(0);
+  const metasRef = useRef<ChapterMeta[]>([]);
+  const bookRef = useRef<Book | null>(null);
+  const startAnchor = useRef<Anchor | null>(null);
+  const loaded = useRef<Set<number>>(new Set());
+  const chapterCache = useRef<Map<number, Chapter>>(new Map());
+  const currentIdx = useRef(0);
+  const lastPosition = useRef<PositionMsg | null>(null);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const readMarked = useRef<Set<string>>(new Set());
+  const selectionWaiters = useRef<Map<number, (s: any) => void>>(new Map());
+  const modeRef = useRef(settings.mode);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const totalChars = useMemo(() => metas.reduce((n, m) => n + m.charCount, 0), [metas]);
+  const totalRef = useRef(0);
+  const bookmarksRef = useRef<Bookmark[]>([]);
+  useEffect(() => {
+    totalRef.current = totalChars;
+  }, [totalChars]);
+  useEffect(() => {
+    bookmarksRef.current = bookmarks;
+  }, [bookmarks]);
+
+  const send = useCallback((msg: Record<string, unknown>) => {
+    seq.current += 1;
+    web.current?.postMessage(JSON.stringify({ ...msg, seq: seq.current }));
+  }, []);
+
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 1800);
+  }, []);
+
+  // ---------- data ----------
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const b = await BooksRepo.get(bookId);
+        if (!b) throw new Error('Không tìm thấy sách.');
+        if (b.status !== 'ready') throw new Error('Sách chưa xử lý xong.');
+        const [chs, progress, bms] = await Promise.all([ChaptersRepo.listMeta(bookId), ProgressRepo.get(bookId), BookmarksRepo.list(bookId)]);
+        if (!chs.length) throw new Error('Sách không có chương nào.');
+        if (!alive) return;
+        bookRef.current = b;
+        metasRef.current = chs;
+        setBook(b);
+        setMetas(chs);
+        setBookmarks(bms);
+        for (const ch of chs) if (ch.readAt) readMarked.current.add(ch.id);
+        const requested = params.chapter !== undefined ? Number(params.chapter) : NaN;
+        if (Number.isFinite(requested) && chs[requested]) {
+          startAnchor.current = {
+            ch: requested,
+            id: chs[requested].id,
+            i: params.paragraph !== undefined ? Number(params.paragraph) : -1,
+            off: params.offset !== undefined ? Number(params.offset) : 0,
+          };
+        } else if (progress) {
+          const meta = chs.find((m) => m.id === progress.chapterId) ?? chs[Math.min(progress.chapterIdx, chs.length - 1)];
+          startAnchor.current = { ch: meta.idx, id: meta.id, i: meta.id === progress.chapterId ? progress.paragraph : -1, off: progress.charOffset };
+        } else {
+          startAnchor.current = { ch: 0, id: chs[0].id, i: -1, off: 0 };
+        }
+        currentIdx.current = startAnchor.current.ch;
+        setPos((p) => ({ ...p, idx: startAnchor.current!.ch }));
+      } catch (e) {
+        if (alive) setFailure(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [bookId, params.chapter, params.paragraph, params.offset]);
+
+  const getChapter = useCallback(
+    async (idx: number): Promise<Chapter | null> => {
+      const cached = chapterCache.current.get(idx);
+      if (cached) return cached;
+      const ch = await ChaptersRepo.getByIndex(bookId, idx);
+      if (ch) {
+        chapterCache.current.set(idx, ch);
+        if (chapterCache.current.size > 6) {
+          const first = chapterCache.current.keys().next().value;
+          if (first !== undefined && first !== idx) chapterCache.current.delete(first);
+        }
+      }
+      return ch;
+    },
+    [bookId],
+  );
+
+  const runtimeChapter = useCallback(
+    (ch: Chapter) => ({
+      id: ch.id,
+      index: ch.idx,
+      title: ch.title,
+      paragraphs: ch.paragraphs,
+      marks: bookmarksRef.current
+        .filter((b) => b.kind === 'highlight' && b.chapterId === ch.id && b.endOffset !== null)
+        .map((b) => ({ id: b.id, i: b.paragraph, start: b.charOffset, end: b.endOffset })),
+    }),
+    [],
+  );
+  const loadChapter = useCallback(
+    async (idx: number, opts: { anchor?: Anchor; at?: 'start' | 'end' } = {}) => {
+      const ch = await getChapter(idx);
+      if (!ch) return;
+      loaded.current = new Set([idx]);
+      currentIdx.current = idx;
+      send({ type: 'load', chapter: runtimeChapter(ch), anchor: opts.anchor ?? null, at: opts.at ?? 'start' });
+      setContentShown(true);
+    },
+    [getChapter, runtimeChapter, send],
+  );
+
+  // ---------- progress ----------
+
+  const persist = useCallback(async () => {
+    const p = lastPosition.current;
+    const b = bookRef.current;
+    if (!p || !b) return;
+    const meta = metasRef.current[p.anchor.ch];
+    if (!meta) return;
+    const total = totalRef.current || 1;
+    await ProgressRepo.save({
+      bookId: b.id,
+      chapterId: meta.id,
+      chapterIdx: meta.idx,
+      paragraph: p.anchor.i,
+      charOffset: p.anchor.off,
+      page: p.page,
+      pageCount: p.pages,
+      scrollY: p.scrollY,
+      chapterProgress: p.chapterProgress,
+      percent: Math.min(1, (meta.charStart + p.chapterProgress * meta.charCount) / total),
+      mode: modeRef.current,
+    });
+  }, []);
+
+  const flush = useCallback(() => {
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    return persist().catch(() => undefined);
+  }, [persist]);
+
+  const markRead = useCallback((meta: ChapterMeta | undefined) => {
+    if (!meta || readMarked.current.has(meta.id)) return;
+    readMarked.current.add(meta.id);
+    ChaptersRepo.markRead(meta.id).catch(() => undefined);
+    metasRef.current = metasRef.current.map((m) => (m.id === meta.id ? { ...m, readAt: Date.now() } : m));
+    setMetas(metasRef.current);
+  }, []);
+
+  const onPosition = useCallback(
+    (msg: PositionMsg) => {
+      lastPosition.current = msg;
+      const meta = metasRef.current[msg.anchor.ch];
+      if (!meta) return;
+      const prevIdx = currentIdx.current;
+      if (msg.anchor.ch !== prevIdx) {
+        if (msg.anchor.ch > prevIdx) markRead(metasRef.current[prevIdx]);
+        currentIdx.current = msg.anchor.ch;
+      }
+      if (msg.atEnd || msg.chapterProgress >= 0.995) markRead(meta);
+      const total = totalRef.current || 1;
+      setPos({
+        idx: msg.anchor.ch,
+        page: msg.page,
+        pages: msg.pages,
+        chapterProgress: msg.chapterProgress,
+        percent: Math.min(1, (meta.charStart + msg.chapterProgress * meta.charCount) / total),
+        anchor: msg.anchor,
+      });
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      saveTimer.current = setTimeout(() => {
+        saveTimer.current = null;
+        persist().catch(() => undefined);
+      }, 500);
+    },
+    [markRead, persist],
+  );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') void flush();
+    });
+    return () => {
+      sub.remove();
+      void flush().then(() => useLibrary.getState().reload());
+    };
+  }, [flush]);
+
+  useEffect(() => {
+    if (!settings.keepAwake) return;
+    activateKeepAwakeAsync('reader').catch(() => undefined);
+    return () => {
+      deactivateKeepAwake('reader').catch(() => undefined);
+    };
+  }, [settings.keepAwake]);
+
+  // ---------- runtime wiring ----------
+
+  const pushSettings = useCallback(() => {
+    send({
+      type: 'settings',
+      settings: runtimeSettings(useSettings.getState().settings, insets.top, insets.bottom),
+      mode: useSettings.getState().settings.mode,
+      dir: useSettings.getState().settings.direction,
+    });
+  }, [insets.top, insets.bottom, send]);
+
+  // Initial load once both the page and the data are ready.
+  useEffect(() => {
+    if (!webReady || !metas.length || contentShown || !startAnchor.current) return;
+    pushSettings();
+    void loadChapter(startAnchor.current.ch, { anchor: startAnchor.current });
+  }, [webReady, metas.length, contentShown, pushSettings, loadChapter]);
+
+  // Live settings updates (font, theme, mode…) keep the reading position.
+  useEffect(() => {
+    if (!webReady || !contentShown) return;
+    if (modeRef.current !== settings.mode) {
+      modeRef.current = settings.mode;
+      if (settings.mode === 'paginated') loaded.current = new Set([currentIdx.current]);
+    }
+    pushSettings();
+  }, [settings, webReady, contentShown, pushSettings]);
+
+  const onEdge = useCallback(
+    async (dir: 'next' | 'prev') => {
+      const list = metasRef.current;
+      if (modeRef.current === 'paginated') {
+        const idx = currentIdx.current;
+        if (dir === 'next') {
+          if (idx + 1 < list.length) {
+            markRead(list[idx]);
+            await loadChapter(idx + 1, { at: 'start' });
+          } else {
+            markRead(list[idx]);
+            send({ type: 'noMore', dir });
+            showToast('Bạn đã đọc hết sách 🎉');
+            if (bookRef.current) BooksRepo.update(bookRef.current.id, { finished: true }).catch(() => undefined);
+          }
+        } else if (idx > 0) await loadChapter(idx - 1, { at: 'end' });
+        else {
+          send({ type: 'noMore', dir });
+          showToast('Đây là trang đầu tiên');
+        }
+        return;
+      }
+      // Continuous: stream neighbouring chapters into the page.
+      const indices = [...loaded.current];
+      if (dir === 'next') {
+        const nextIdx = Math.max(...indices) + 1;
+        if (nextIdx >= list.length) return send({ type: 'noMore', dir });
+        const ch = await getChapter(nextIdx);
+        if (!ch) return;
+        loaded.current.add(nextIdx);
+        send({ type: 'append', chapter: runtimeChapter(ch) });
+      } else {
+        const prevIdx = Math.min(...indices) - 1;
+        if (prevIdx < 0) return send({ type: 'noMore', dir });
+        const ch = await getChapter(prevIdx);
+        if (!ch) return;
+        loaded.current.add(prevIdx);
+        send({ type: 'prepend', chapter: runtimeChapter(ch) });
+      }
+    },
+    [getChapter, loadChapter, markRead, runtimeChapter, send, showToast],
+  );
+
+  const requestSelection = useCallback(
+    () =>
+      new Promise<any>((resolve) => {
+        const reqId = Date.now();
+        selectionWaiters.current.set(reqId, resolve);
+        send({ type: 'getSelection', reqId });
+        setTimeout(() => {
+          if (selectionWaiters.current.delete(reqId)) resolve(null);
+        }, 1500);
+      }),
+    [send],
+  );
+
+  const onMessage = useCallback(
+    (e: WebViewMessageEvent) => {
+      let msg: any;
+      try {
+        msg = JSON.parse(e.nativeEvent.data);
+      } catch {
+        return;
+      }
+      switch (msg.type) {
+        case 'ready':
+          setWebReady(true);
+          break;
+        case 'position':
+          onPosition(msg as PositionMsg);
+          break;
+        case 'edge':
+          void onEdge(msg.dir);
+          break;
+        case 'tap':
+          setChrome((v) => !v);
+          break;
+        case 'turn':
+          setChrome(false);
+          break;
+        case 'sections':
+          // Continuous mode: the page reports which chapters it actually keeps in the DOM.
+          if (Array.isArray(msg.list) && msg.list.length) loaded.current = new Set<number>(msg.list);
+          break;
+        case 'selectionChange':
+          setHasSelection(!!msg.has);
+          break;
+        case 'selection': {
+          const w = selectionWaiters.current.get(msg.reqId);
+          if (w) {
+            selectionWaiters.current.delete(msg.reqId);
+            w(msg.selection);
+          }
+          break;
+        }
+        case 'markTap': {
+          const b = bookmarksRef.current.find((x) => x.id === msg.id);
+          if (b) {
+            setMarkTarget(b);
+            setSheet('mark');
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    },
+    [onEdge, onPosition],
+  );
+
+  // ---------- actions ----------
+
+  const jumpTo = useCallback(
+    async (idx: number) => {
+      setSheet(null);
+      setChrome(false);
+      await flush();
+      await loadChapter(idx, { at: 'start' });
+    },
+    [flush, loadChapter],
+  );
+
+  const currentBookmark = useMemo(() => {
+    const a = pos.anchor;
+    if (!a) return null;
+    return bookmarks.find((b) => b.kind === 'bookmark' && b.chapterId === a.id && b.paragraph === a.i && Math.abs(b.charOffset - a.off) < 400) ?? null;
+  }, [bookmarks, pos.anchor]);
+
+  const toggleBookmark = async () => {
+    const a = pos.anchor;
+    if (!a || !book) return;
+    Haptics.selectionAsync().catch(() => undefined);
+    if (currentBookmark) {
+      await BookmarksRepo.remove(currentBookmark.id);
+      setBookmarks(bookmarks.filter((b) => b.id !== currentBookmark.id));
+      showToast('Đã bỏ dấu trang');
+      return;
+    }
+    const ch = await getChapter(a.ch);
+    const para = a.i >= 0 ? ch?.paragraphs[a.i] ?? '' : ch?.title ?? '';
+    const excerpt = (para.slice(a.off) || para).slice(0, 160);
+    const bm = await BookmarksRepo.add({
+      bookId: book.id, kind: 'bookmark', chapterId: a.id, chapterIdx: a.ch, paragraph: a.i, charOffset: a.off,
+      endOffset: null, excerpt, note: null, percent: pos.percent,
+    });
+    setBookmarks([...bookmarks, bm]);
+    showToast('Đã thêm dấu trang');
+  };
+
+  const copySelection = async () => {
+    const sel = await requestSelection();
+    if (!sel?.text) return;
+    await Clipboard.setStringAsync(sel.text);
+    send({ type: 'clearSelection' });
+    showToast(`Đã sao chép ${sel.text.length.toLocaleString('vi-VN')} ký tự`);
+  };
+
+  const highlightSelection = async () => {
+    const sel = await requestSelection();
+    if (!sel?.anchor || !book || sel.end <= sel.start) {
+      showToast('Chọn chữ trong một đoạn văn để đánh dấu');
+      return;
+    }
+    const bm = await BookmarksRepo.add({
+      bookId: book.id, kind: 'highlight', chapterId: sel.anchor.id, chapterIdx: sel.anchor.ch, paragraph: sel.anchor.i,
+      charOffset: sel.start, endOffset: sel.end, excerpt: String(sel.text).slice(0, 1000), note: null, percent: pos.percent,
+    });
+    setBookmarks([...bookmarks, bm]);
+    send({ type: 'addMark', chapterId: sel.anchor.id, mark: { id: bm.id, i: bm.paragraph, start: bm.charOffset, end: bm.endOffset } });
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+    showToast('Đã đánh dấu');
+  };
+
+  const copyChapter = async () => {
+    setSheet(null);
+    const ch = await getChapter(pos.idx);
+    if (!ch) return;
+    const text = chapterText(ch);
+    await Clipboard.setStringAsync(text);
+    showToast(`Đã sao chép chương (${text.length.toLocaleString('vi-VN')} ký tự)`);
+  };
+
+  const copyChapters = async (count: number) => {
+    setSheet(null);
+    const list = metasRef.current;
+    const parts: string[] = [];
+    let size = 0;
+    let copied = 0;
+    for (let i = pos.idx; i < Math.min(list.length, pos.idx + count); i++) {
+      if (size + list[i].charCount > COPY_LIMIT_CHARS && copied > 0) break;
+      const ch = await ChaptersRepo.getByIndex(bookId, i);
+      if (!ch) break;
+      const t = chapterText(ch);
+      parts.push(t);
+      size += t.length;
+      copied++;
+    }
+    await Clipboard.setStringAsync(parts.join('\n\n\n'));
+    showToast(
+      copied < count && pos.idx + copied < list.length
+        ? `Đã sao chép ${copied} chương (giới hạn ${COPY_LIMIT_CHARS.toLocaleString('vi-VN')} ký tự)`
+        : `Đã sao chép ${copied} chương`,
+    );
+  };
+
+  const removeHighlight = async (b: Bookmark) => {
+    await BookmarksRepo.remove(b.id);
+    setBookmarks(bookmarks.filter((x) => x.id !== b.id));
+    send({ type: 'removeMark', id: b.id });
+    setSheet(null);
+  };
+
+  // ---------- render ----------
+
+  if (failure) {
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.bg, paddingTop: insets.top }}>
+        <EmptyState
+          icon="alert-circle-outline"
+          title="Không mở được sách"
+          message={failure}
+          action={
+            <Button
+              title="Xem chi tiết sách"
+              onPress={() => router.replace({ pathname: '/book/[id]', params: { id: bookId } })}
+            />
+          }
+        />
+      </View>
+    );
+  }
+
+  const meta = metas[pos.idx];
+  const chromeStyle = { backgroundColor: theme.chrome, borderColor: theme.border };
+  const paginated = settings.mode === 'paginated';
+
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <StatusBar style={theme.statusBar === 'light' ? 'light' : 'dark'} hidden={!chrome} animated />
+      <WebView
+        ref={web}
+        source={{ html: READER_HTML, baseUrl: 'https://reader.novelreader.local/' }}
+        originWhitelist={['*']}
+        onMessage={onMessage}
+        style={{ flex: 1, backgroundColor: theme.bg }}
+        containerStyle={{ backgroundColor: theme.bg }}
+        scrollEnabled={!paginated}
+        bounces={false}
+        overScrollMode="never"
+        showsVerticalScrollIndicator={false}
+        showsHorizontalScrollIndicator={false}
+        textInteractionEnabled
+        allowsLinkPreview={false}
+        setSupportMultipleWindows={false}
+        textZoom={100}
+        decelerationRate="normal"
+        automaticallyAdjustContentInsets={false}
+        contentInsetAdjustmentBehavior="never"
+        onContentProcessDidTerminate={() => web.current?.reload()}
+        onRenderProcessGone={() => web.current?.reload()}
+        onLoadStart={() => {
+          setWebReady(false);
+          setContentShown(false);
+          if (lastPosition.current) {
+            const a = lastPosition.current.anchor;
+            startAnchor.current = a;
+          }
+        }}
+      />
+
+      {!contentShown ? (
+        <View style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: theme.bg }]}>
+          <ActivityIndicator color={theme.accent} />
+        </View>
+      ) : null}
+
+      {/* Quiet header / footer shown while reading */}
+      {!chrome && meta ? (
+        <>
+          <View pointerEvents="none" style={[styles.quietTop, { top: insets.top + 4, left: settings.paddingH, right: settings.paddingH }]}>
+            <Text numberOfLines={1} style={[styles.quietText, { color: theme.muted }]}>
+              {meta.title}
+            </Text>
+          </View>
+          <View pointerEvents="none" style={[styles.quietBottom, { bottom: insets.bottom + 6, left: settings.paddingH, right: settings.paddingH }]}>
+            <Text numberOfLines={1} style={[styles.quietText, { color: theme.muted, flex: 1 }]}>
+              {book?.title}
+            </Text>
+            <Text style={[styles.quietText, { color: theme.muted }]}>
+              {paginated ? `${pos.page + 1}/${pos.pages} · ` : ''}
+              {formatPercent(pos.percent)}
+            </Text>
+          </View>
+        </>
+      ) : null}
+
+      {hasSelection ? (
+        <View style={[styles.selectionBar, { bottom: insets.bottom + (chrome ? 150 : 34), backgroundColor: theme.chrome, borderColor: theme.border }]}>
+          <Pressable onPress={copySelection} style={styles.selBtn} accessibilityRole="button">
+            <Ionicons name="copy-outline" size={18} color={theme.chromeText} />
+            <Text style={[styles.selText, { color: theme.chromeText }]}>Sao chép</Text>
+          </Pressable>
+          <View style={[styles.selDivider, { backgroundColor: theme.border }]} />
+          <Pressable onPress={highlightSelection} style={styles.selBtn} accessibilityRole="button">
+            <Ionicons name="color-wand-outline" size={18} color={theme.accent} />
+            <Text style={[styles.selText, { color: theme.accent }]}>Đánh dấu</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {toast ? (
+        <View pointerEvents="none" style={[styles.toast, { top: insets.top + 56 }]}>
+          <Text style={styles.toastText}>{toast}</Text>
+        </View>
+      ) : null}
+
+      {chrome ? (
+        <>
+          <View style={[styles.topChrome, chromeStyle, { paddingTop: insets.top + 4 }]}>
+            <IconButton name="chevron-back" label="Quay lại" color={theme.chromeText} onPress={() => router.back()} />
+            <View style={{ flex: 1, paddingHorizontal: 4 }}>
+              <Text numberOfLines={1} style={[styles.chromeSub, { color: theme.muted }]}>
+                {book?.title}
+              </Text>
+              <Text numberOfLines={1} style={[styles.chromeTitle, { color: theme.chromeText }]}>
+                {meta?.title}
+              </Text>
+            </View>
+            <IconButton
+              name={currentBookmark ? 'bookmark' : 'bookmark-outline'}
+              label={currentBookmark ? 'Bỏ dấu trang' : 'Thêm dấu trang'}
+              color={currentBookmark ? theme.accent : theme.chromeText}
+              onPress={toggleBookmark}
+            />
+            <IconButton name="ellipsis-horizontal" label="Thêm" color={theme.chromeText} onPress={() => setSheet('more')} />
+          </View>
+
+          <View style={[styles.bottomChrome, chromeStyle, { paddingBottom: insets.bottom + 8 }]}>
+            <View style={styles.progressRow}>
+              <IconButton name="play-skip-back" label="Chương trước" size={18} color={theme.chromeText} disabled={pos.idx <= 0} onPress={() => jumpTo(pos.idx - 1)} />
+              <View style={{ flex: 1, gap: 6 }}>
+                <ProgressBar value={pos.percent} track={theme.border} color={theme.accent} />
+                <Text style={[styles.progressText, { color: theme.muted }]}>
+                  Chương {pos.idx + 1}/{metas.length}
+                  {paginated ? ` · Trang ${pos.page + 1}/${pos.pages}` : ''} · {formatPercent(pos.percent)} cả sách
+                </Text>
+              </View>
+              <IconButton name="play-skip-forward" label="Chương sau" size={18} color={theme.chromeText} disabled={pos.idx >= metas.length - 1} onPress={() => jumpTo(pos.idx + 1)} />
+            </View>
+            <View style={styles.toolRow}>
+              <Tool icon="list" label="Mục lục" color={theme.chromeText} onPress={() => setSheet('toc')} />
+              <Tool icon="text" label="Giao diện" color={theme.chromeText} onPress={() => setSheet('settings')} />
+              <Tool
+                icon={paginated ? 'reorder-four-outline' : 'book-outline'}
+                label={paginated ? 'Cuộn dọc' : 'Lật trang'}
+                color={theme.chromeText}
+                onPress={() => updateSettings({ mode: paginated ? 'continuous' : 'paginated' })}
+              />
+              <Tool icon="copy-outline" label="Sao chép" color={theme.chromeText} onPress={() => setSheet('copy')} />
+              <Tool
+                icon={settings.theme === 'dark' || settings.theme === 'amoled' ? 'sunny-outline' : 'moon-outline'}
+                label={settings.theme === 'dark' || settings.theme === 'amoled' ? 'Sáng' : 'Tối'}
+                color={theme.chromeText}
+                onPress={() => updateSettings({ theme: settings.theme === 'dark' || settings.theme === 'amoled' ? 'sepia' : 'dark' })}
+              />
+            </View>
+          </View>
+        </>
+      ) : null}
+
+      <Sheet visible={sheet === 'settings'} onClose={() => setSheet(null)} title="Giao diện đọc" background={theme.chrome} textColor={theme.chromeText} height="70%">
+        <ReadingSettingsPanel theme={theme} compact />
+      </Sheet>
+
+      <Sheet visible={sheet === 'toc'} onClose={() => setSheet(null)} title="Mục lục" background={theme.chrome} textColor={theme.chromeText} height="85%">
+        <TocList
+          chapters={metas}
+          currentIdx={pos.idx}
+          onSelect={(ch) => jumpTo(ch.idx)}
+          colors={{ text: theme.chromeText, muted: theme.muted, accent: theme.accent, accentSoft: theme.mark, surface: theme.bg, border: theme.border }}
+        />
+      </Sheet>
+
+      <Sheet visible={sheet === 'copy'} onClose={() => setSheet(null)} title="Sao chép" background={theme.chrome} textColor={theme.chromeText}>
+        <Text style={{ color: theme.muted, paddingHorizontal: space.lg, paddingBottom: space.sm, fontSize: 13 }}>
+          Muốn chép một đoạn: nhấn giữ lên chữ, kéo để chọn rồi chọn Sao chép (hoặc “Chọn tất cả”).
+        </Text>
+        <SheetRow icon="document-text-outline" title="Sao chép chương hiện tại" theme={theme} onPress={copyChapter} />
+        <SheetRow icon="documents-outline" title="Sao chép 5 chương từ đây" theme={theme} onPress={() => copyChapters(5)} />
+        <SheetRow icon="documents-outline" title="Sao chép 20 chương từ đây" theme={theme} onPress={() => copyChapters(20)} />
+      </Sheet>
+
+      <Sheet visible={sheet === 'more'} onClose={() => setSheet(null)} title={book?.title} background={theme.chrome} textColor={theme.chromeText}>
+        <SheetRow icon="bookmarks-outline" title="Dấu trang & đánh dấu" theme={theme} onPress={() => { setSheet(null); router.push({ pathname: '/book/[id]/bookmarks', params: { id: bookId } }); }} />
+        <SheetRow icon="git-merge-outline" title="Chỉnh sửa chương" theme={theme} onPress={() => { setSheet(null); router.push({ pathname: '/book/[id]/edit', params: { id: bookId } }); }} />
+        <SheetRow icon="information-circle-outline" title="Chi tiết sách" theme={theme} onPress={() => { setSheet(null); router.push({ pathname: '/book/[id]', params: { id: bookId } }); }} />
+        <SheetRow icon="settings-outline" title="Tất cả cài đặt đọc" theme={theme} onPress={() => { setSheet(null); router.push('/settings'); }} />
+      </Sheet>
+
+      <Sheet visible={sheet === 'mark'} onClose={() => setSheet(null)} title="Đoạn đánh dấu" background={theme.chrome} textColor={theme.chromeText}>
+        {markTarget ? (
+          <View style={{ paddingHorizontal: space.lg, gap: space.md }}>
+            <Text style={{ color: theme.chromeText, fontSize: 15, lineHeight: 22 }} numberOfLines={6}>
+              {markTarget.excerpt}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: space.sm }}>
+              <Button
+                compact
+                kind="secondary"
+                title="Sao chép"
+                icon="copy-outline"
+                onPress={async () => {
+                  await Clipboard.setStringAsync(markTarget.excerpt);
+                  setSheet(null);
+                  showToast('Đã sao chép');
+                }}
+              />
+              <Button compact kind="danger" title="Xoá đánh dấu" icon="trash-outline" onPress={() => removeHighlight(markTarget)} />
+            </View>
+          </View>
+        ) : null}
+      </Sheet>
+    </View>
+  );
+}
+
+function Tool({ icon, label, onPress, color }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void; color: string }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} style={({ pressed }) => [styles.tool, pressed && { opacity: 0.5 }]}>
+      <Ionicons name={icon} size={21} color={color} />
+      <Text style={[styles.toolText, { color }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function SheetRow({ icon, title, onPress, theme }: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; onPress: () => void; theme: (typeof THEMES)['light'] }) {
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.sheetRow, pressed && { opacity: 0.6 }]}>
+      <Ionicons name={icon} size={20} color={theme.accent} style={{ width: 28 }} />
+      <Text style={{ color: theme.chromeText, fontSize: 16, flex: 1 }}>{title}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  center: { alignItems: 'center', justifyContent: 'center' },
+  quietTop: { position: 'absolute', alignItems: 'center' },
+  quietBottom: { position: 'absolute', flexDirection: 'row', gap: 12 },
+  quietText: { fontSize: 11.5, letterSpacing: 0.2, fontVariant: ['tabular-nums'] },
+  topChrome: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 6,
+    paddingBottom: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  chromeSub: { fontSize: 12 },
+  chromeTitle: { fontSize: 16, fontWeight: '600' },
+  bottomChrome: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingTop: 10,
+    paddingHorizontal: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+  },
+  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  progressText: { fontSize: 12, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  toolRow: { flexDirection: 'row', justifyContent: 'space-around' },
+  tool: { alignItems: 'center', gap: 3, paddingVertical: 6, minWidth: 60 },
+  toolText: { fontSize: 11 },
+  selectionBar: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+    overflow: 'hidden',
+  },
+  selBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 11 },
+  selText: { fontSize: 14, fontWeight: '600' },
+  selDivider: { width: StyleSheet.hairlineWidth },
+  toast: { position: 'absolute', alignSelf: 'center', backgroundColor: 'rgba(30,30,30,0.9)', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
+  toastText: { color: '#fff', fontSize: 14 },
+  sheetRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, paddingVertical: 14 },
+});
