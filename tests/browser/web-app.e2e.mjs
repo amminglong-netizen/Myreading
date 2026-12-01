@@ -69,6 +69,16 @@ await test('root URL redirects to the app and shows the empty library', async ()
   await shot('web-01-empty.png');
 });
 
+await test('every file of the web build is committed (nothing hidden by .gitignore)', async () => {
+  const { execSync } = await import('node:child_process');
+  const ignored = execSync('git ls-files --others --ignored --exclude-standard web', { cwd: root }).toString().trim();
+  assert.equal(ignored, '', `ignored files in web/: ${ignored.split('\n').slice(0, 3).join(', ')}`);
+});
+
+await test('icon font loads (icons are not empty squares)', async () => {
+  await page.waitForFunction(() => [...document.fonts].some((f) => /ionicons/i.test(f.family) && f.status === 'loaded'), null, { timeout: 15000 });
+});
+
 await test('imports a PDF through the file picker and processes it', async () => {
   await page.getByRole('button', { name: 'Nhập ebook' }).first().click();
   await page.getByText('Thêm sách từ thiết bị').waitFor();

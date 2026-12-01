@@ -11,7 +11,7 @@
  *   npm run build:web            (repo name defaults to "Myreading"; override with PAGES_REPO)
  */
 import { execSync } from 'node:child_process';
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,6 +33,26 @@ const indexPath = join(out, 'index.html');
 writeFileSync(indexPath, readFileSync(indexPath, 'utf8').replaceAll('%BASE%', base));
 const swPath = join(out, 'sw.js');
 if (existsSync(swPath)) writeFileSync(swPath, readFileSync(swPath, 'utf8').replaceAll('%VERSION%', version));
+
+// Assets from packages are exported under assets/node_modules/… (e.g. the icon fonts). That folder
+// name is ignored by .gitignore, so the fonts would never be published (icons show as squares).
+// Move them to assets/pkg/ and rewrite the references in the bundles.
+const nm = join(out, 'assets', 'node_modules');
+if (existsSync(nm)) {
+  renameSync(nm, join(out, 'assets', 'pkg'));
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(js|html|json|css)$/.test(e.name)) {
+        const src = readFileSync(p, 'utf8');
+        const next = src.replaceAll('/assets/node_modules/', '/assets/pkg/');
+        if (next !== src) writeFileSync(p, next);
+      }
+    }
+  };
+  walk(out);
+}
 
 rmSync(target, { recursive: true, force: true });
 cpSync(out, target, { recursive: true });
