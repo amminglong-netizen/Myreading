@@ -39,12 +39,19 @@
 
 **Dấu trang & tiến độ**: dấu trang, highlight, ghi chú, sao chép trích đoạn, nhảy tới vị trí; lưu chương/đoạn/ký tự/trang/offset cuộn/%/thời điểm; ghi SQLite WAL, lưu ngay khi app vào nền.
 
+**Nhập từ link**: dán link chương (mẫu …/chuong-N), xem trước tên truyện + nội dung, chọn “từ chương … đến …”, tải tuần tự (4 chương/lượt), tự dừng ở chương cuối, đọc được ngay khi lô đầu xong, “Tải thêm chương mới”/“Tải tiếp” khi lỗi mạng. Trích nội dung tự động (khung nội dung phổ biến hoặc đoạn văn dài nhất), bỏ chữ giao diện (Mục lục, Chương trước/sau…).
+
+**Biên tập bằng AI**: khoá Claude API lưu trên máy; Haiku 5.5 (mặc định, rẻ) hoặc Sonnet 5.5; đánh số đoạn để bản biên tập khớp từng đoạn với bản gốc (thiếu >30% đoạn thì không lưu); bảng tên riêng; biên tập 1/5/20 chương, bỏ qua chương đã làm, dừng giữa chừng; bật/tắt hiển thị; theo dõi token và chi phí; bản biên tập tự huỷ khi chương bị sửa nội dung.
+
 **Bản web (GitHub Pages)**: cùng mã nguồn, chạy trong Safari/Chrome, thêm vào màn hình chính như app (manifest + service worker để mở offline), dữ liệu lưu IndexedDB.
 
 ## Chưa hoàn thiện / giới hạn
 
 | Hạng mục | Tình trạng |
 | --- | --- |
+| Proxy công cộng | Chưa thử được với trang thật từ môi trường build (bị chặn mạng); proxy miễn phí có thể chậm/hỏng/bị trang truyện chặn. Có ô nhập proxy riêng. |
+| Trích nội dung web | Dựa trên heuristic chung, chưa kiểm tra trên HTML thật của metruyenchu.co; chương VIP / cần đăng nhập / chữ hiển thị bằng mã thì không lấy được (báo lỗi rõ). |
+| Biên tập AI | Cần Internet và khoá API có số dư; chất lượng phụ thuộc model; chưa thử với API thật (đã test bằng API giả lập). Highlight chỉ hiện trên bản gốc. |
 | Bản web trên Safari | Dữ liệu nằm trong trình duyệt: xoá dữ liệu Safari là mất thư viện; nên thêm vào màn hình chính. Đã test trên Chrome (Blink), chưa test trên Safari thật. |
 | Chạy thử trên thiết bị thật | Chưa thực hiện trong môi trường build (không có Xcode/Android SDK). Code đã typecheck, lint, bundle Hermes cho iOS + Android và chạy toàn bộ test engine. |
 | OCR offline hoàn toàn | Lần đầu cần Internet để tải tesseract.js + dữ liệu `vie`/`eng` (~10–20 MB) từ jsDelivr; sau đó dùng bộ đệm của WebView. Chưa đóng gói sẵn mô hình vào app. |

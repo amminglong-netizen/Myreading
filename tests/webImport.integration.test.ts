@@ -1,0 +1,122 @@
+/** Web import end-to-end with a fake website (fetch is mocked; proxies are exercised). */
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+jest.mock('expo-sqlite', () => require('./mocks/expo-sqlite'));
+jest.mock('expo-file-system', () => require('./mocks/expo-file-system'));
+jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
+jest.mock('../src/engines/webview/EngineHost', () => ({ withPdfEngine: () => Promise.reject(new Error('no engine')) }));
+
+const g = globalThis as any;
+const tmp = mkdtempSync(join(tmpdir(), 'novel-web-'));
+g.__SQLITE_DIR__ = tmp;
+g.__FS_ROOT__ = tmp;
+
+const LAST = 12;
+const requested: string[] = [];
+let failFirstProxy = true;
+
+function chapterHtml(n: number) {
+  const paras = Array.from({ length: 5 }, (_, i) => `<p>Chương ${n} đoạn ${i + 1}: Phương Bình cùng Diêu Tuấn tụ hợp ở phía Đông khu căn cứ.</p>`).join('');
+  return `<html><head><title>Chương ${n}: Tên ${n} - Thần Bí Khôi Phục - Mê Truyện Chữ</title>
+  <meta property="og:title" content="Chương ${n}: Tên ${n} - Thần Bí Khôi Phục"></head>
+  <body><h1>Chương ${n}: Tên ${n}</h1><div>Mục lục</div><div id="chapter-content">${paras}</div><a>Chương sau</a></body></html>`;
+}
+
+g.fetch = jest.fn(async (input: string) => {
+  const proxied = /[?&](?:url|quest)=([^&]+)/.exec(input);
+  const target = proxied ? decodeURIComponent(proxied[1]) : input;
+  requested.push(input);
+  if (input.startsWith('https://corsproxy.io') && failFirstProxy) return { status: 503, text: async () => 'busy' };
+  const m = /chuong-(\d+)$/.exec(target);
+  const n = m ? parseInt(m[1], 10) : -1;
+  if (n < 1 || n > LAST) return { status: 404, text: async () => '<html>Not found</html>' };
+  return { status: 200, text: async () => chapterHtml(n) };
+});
+
+let web: typeof import('../src/services/webImport');
+let repos: typeof import('../src/storage/repositories');
+
+beforeAll(() => {
+  web = require('../src/services/webImport');
+  repos = require('../src/storage/repositories');
+});
+
+async function waitFor<T>(fn: () => Promise<T | null | undefined | false>, timeout = 30000): Promise<T> {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (v) return v as T;
+    if (Date.now() - t0 > timeout) throw new Error('timeout');
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+const LINK = 'https://metruyenchu.co/truyen/than-bi-khoi-phuc-ta-khong-lam-nguoi/chuong-3';
+
+it('previews a chapter link through a working proxy (skipping a failing one)', async () => {
+  const p = await web.previewLink(LINK);
+  expect(p.number).toBe(3);
+  expect(p.novelTitle).toBe('Thần Bí Khôi Phục');
+  expect(p.chapter.title).toBe('Chương 3: Tên 3');
+  expect(p.chapter.paragraphs).toHaveLength(5);
+  expect(requested.some((u) => u.startsWith('https://api.allorigins.win'))).toBe(true);
+});
+
+it('downloads a range in order, stops at the last chapter, and continues later', async () => {
+  const id = await web.startWebImport({ template: (await web.previewLink(LINK)).template, from: 3, to: 7, title: 'Thần Bí Khôi Phục', author: null, host: 'metruyenchu.co' });
+  await waitFor(async () => {
+    const b = await repos.BooksRepo.get(id);
+    return b?.status === 'ready' && b.chapterCount === 5;
+  });
+  let metas = await repos.ChaptersRepo.listMeta(id);
+  expect(metas.map((m) => m.title)).toEqual(['Chương 3: Tên 3', 'Chương 4: Tên 4', 'Chương 5: Tên 5', 'Chương 6: Tên 6', 'Chương 7: Tên 7']);
+  expect(metas.map((m) => m.number)).toEqual([3, 4, 5, 6, 7]);
+  const ch = await repos.ChaptersRepo.getByIndex(id, 0);
+  expect(ch!.paragraphs[0]).toBe('Chương 3 đoạn 1: Phương Bình cùng Diêu Tuấn tụ hợp ở phía Đông khu căn cứ.');
+  expect(ch!.paragraphs).not.toContain('Mục lục');
+
+  // The proxy that worked is remembered.
+  expect((await web.getNetSettings()).lastWorking).toContain('allorigins');
+
+  // "Tải thêm chương": asks for 20 more, the site only has up to 12.
+  await web.downloadMore(id, 20);
+  await waitFor(async () => (await repos.BooksRepo.get(id))?.chapterCount === LAST - 2);
+  metas = await repos.ChaptersRepo.listMeta(id);
+  expect(metas[metas.length - 1].title).toBe(`Chương ${LAST}: Tên ${LAST}`);
+  expect(metas.map((m) => m.idx)).toEqual(metas.map((_m, i) => i));
+  for (let i = 1; i < metas.length; i++) expect(metas[i].charStart).toBe(metas[i - 1].charStart + metas[i - 1].charCount);
+  const book = await repos.BooksRepo.get(id);
+  expect(book!.format).toBe('web');
+  expect(book!.sourceUrl).toContain('{n}');
+});
+
+it('reports a clear error for a link that is not a chapter', async () => {
+  await expect(web.previewLink('https://metruyenchu.co/truyen/abc')).rejects.toMatchObject({ code: 'empty' });
+  await expect(web.previewLink('https://metruyenchu.co/truyen/abc/chuong-999')).rejects.toMatchObject({ code: 'not-found' });
+});
+
+it('uses a custom proxy first when configured', async () => {
+  failFirstProxy = false;
+  await web.setNetSettings({ customProxy: 'https://my.proxy.dev/?url={url}' });
+  requested.length = 0;
+  await web.previewLink(LINK);
+  expect(requested[0].startsWith('https://my.proxy.dev/?url=https%3A%2F%2Fmetruyenchu.co')).toBe(true);
+});
+
+it('keeps AI-edited chapters only while the original text is unchanged', async () => {
+  const edits = require('../src/services/chapterEdit');
+  const books = await repos.BooksRepo.list();
+  const id = books.find((b) => b.format === 'web')!.id;
+  const metas = await repos.ChaptersRepo.listMeta(id);
+  const ch0 = (await repos.ChaptersRepo.getById(metas[0].id))!;
+  await repos.PolishedRepo.put({ chapterId: ch0.id, bookId: id, paragraphs: ch0.paragraphs.map((p) => p + ' (biên tập)'), model: 'claude-haiku-5-5', createdAt: 1 });
+  await repos.PolishedRepo.put({ chapterId: metas[2].id, bookId: id, paragraphs: ['x'], model: 'm', createdAt: 1 });
+  expect((await repos.PolishedRepo.ids(id)).size).toBe(2);
+  await edits.renameChapter(id, ch0.id, 'Chương 3: Tên mới'); // text unchanged
+  expect((await repos.PolishedRepo.get(ch0.id))?.paragraphs[0]).toContain('(biên tập)');
+  await edits.mergeWithNext(id, 2); // chapter 3 text changes
+  expect(await repos.PolishedRepo.get(metas[2].id)).toBeNull();
+  expect(await repos.PolishedRepo.get(ch0.id)).not.toBeNull();
+});

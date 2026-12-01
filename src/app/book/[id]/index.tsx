@@ -7,6 +7,7 @@ import { BooksRepo, ChaptersRepo, ProgressRepo } from '@/storage/repositories';
 import type { Book, ChapterMeta, Progress } from '@/storage/models';
 import { useJobs, useLibrary } from '@/stores';
 import { deleteBook, redetectChapters, reprocessBook, retryBook } from '@/services/processing';
+import { downloadMore, lastSourceNumber } from '@/services/webImport';
 import { BookCover } from '@/ui/BookCover';
 import { Badge, Button, Card, Divider, EmptyState, IconButton, ProgressBar, Row, Sheet, Txt } from '@/ui/components';
 import { formatBytes, formatCount, formatPercent, readingMinutes, relativeTime } from '@/ui/format';
@@ -21,6 +22,7 @@ export default function BookDetailScreen() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [current, setCurrent] = useState<ChapterMeta | null>(null);
   const [editing, setEditing] = useState(false);
+  const [more, setMore] = useState<number | null>(null);
   const [title, setTitle] = useState('');
   const [author, setAuthor] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -126,6 +128,7 @@ export default function BookDetailScreen() {
     ]);
 
   const ready = book.status === 'ready';
+  const web = book.format === 'web';
   const processing = ['queued', 'extracting', 'detecting', 'ocr'].includes(book.status);
 
   return (
@@ -193,8 +196,14 @@ export default function BookDetailScreen() {
             </Txt>
             <Txt variant="callout">{book.error ?? 'Lỗi không xác định.'}</Txt>
             <View style={{ flexDirection: 'row', gap: space.sm }}>
-              <Button compact title="Thử lại" icon="refresh" onPress={() => { retryBook(book.id); router.push('/processing'); }} />
-              <Button compact kind="secondary" title="Nhập lại từ đầu" onPress={confirmReimport} />
+              {web ? (
+                <Button compact title="Tải lại" icon="refresh" onPress={() => run('more', async () => { await downloadMore(book.id, 50); router.push('/processing'); })} />
+              ) : (
+                <>
+                  <Button compact title="Thử lại" icon="refresh" onPress={() => { retryBook(book.id); router.push('/processing'); }} />
+                  <Button compact kind="secondary" title="Nhập lại từ đầu" onPress={confirmReimport} />
+                </>
+              )}
             </View>
           </Card>
         ) : null}
@@ -239,11 +248,20 @@ export default function BookDetailScreen() {
                   <Divider inset={54} />
                 </>
               ) : null}
-              <Row icon="sparkles-outline" title="Nhận diện lại chương" subtitle="Dùng văn bản đã lưu, không cần đọc lại tệp" onPress={confirmRedetect} right={busy === 'redetect' ? <Badge text="Đang chạy" tone="accent" /> : undefined} />
+              {web ? (
+                <Row
+                  icon="cloud-download-outline"
+                  title="Tải thêm chương mới"
+                  subtitle="Tải tiếp các chương sau chương cuối đã có"
+                  onPress={async () => setMore((await lastSourceNumber(book.id)) ?? 0)}
+                />
+              ) : (
+                <Row icon="sparkles-outline" title="Nhận diện lại chương" subtitle="Dùng văn bản đã lưu, không cần đọc lại tệp" onPress={confirmRedetect} right={busy === 'redetect' ? <Badge text="Đang chạy" tone="accent" /> : undefined} />
+              )}
               <Divider inset={54} />
             </>
           ) : null}
-          <Row icon="refresh-outline" title="Nhập lại từ tệp gốc" onPress={confirmReimport} />
+          {!web ? <Row icon="refresh-outline" title="Nhập lại từ tệp gốc" onPress={confirmReimport} /> : null}
           {ready ? (
             <>
               <Divider inset={54} />
@@ -256,9 +274,15 @@ export default function BookDetailScreen() {
 
         <Card style={{ gap: 10 }}>
           <Txt variant="label">Thông tin tệp</Txt>
-          <Info label="Tên tệp" value={book.fileName} />
-          <Info label="Định dạng" value={book.format.toUpperCase()} />
-          <Info label="Dung lượng" value={formatBytes(book.fileSize)} />
+          {web ? (
+            <Info label="Nguồn" value={book.sourceUrl ? book.sourceUrl.replace('{n}', '…') : book.fileName} />
+          ) : (
+            <>
+              <Info label="Tên tệp" value={book.fileName} />
+              <Info label="Dung lượng" value={formatBytes(book.fileSize)} />
+            </>
+          )}
+          <Info label="Định dạng" value={web ? 'Web' : book.format.toUpperCase()} />
           {book.pageCount ? <Info label="Số trang" value={formatCount(book.pageCount)} /> : null}
           {ready ? <Info label="Số chương" value={formatCount(book.chapterCount)} /> : null}
           {ready ? <Info label="Độ dài" value={`${formatCount(book.totalChars)} ký tự · ~${readingMinutes(book.totalChars)}`} /> : null}
@@ -266,6 +290,28 @@ export default function BookDetailScreen() {
           <Info label="Đọc gần nhất" value={relativeTime(book.lastReadAt)} />
         </Card>
       </ScrollView>
+
+      <Sheet visible={more !== null} onClose={() => setMore(null)} title="Tải thêm chương">
+        <View style={{ paddingHorizontal: space.lg, gap: space.md }}>
+          <Txt variant="callout" color={c.textSecondary}>
+            Chương cuối đã tải: {more ?? '—'}. App tải tiếp từ chương {(more ?? 0) + 1} và tự dừng khi hết chương.
+          </Txt>
+          {[20, 50, 100, 300].map((n) => (
+            <Button
+              key={n}
+              kind="secondary"
+              title={`Tải ${n} chương (đến chương ${(more ?? 0) + n})`}
+              onPress={() =>
+                run('more', async () => {
+                  setMore(null);
+                  await downloadMore(book.id, n);
+                  router.push('/processing');
+                })
+              }
+            />
+          ))}
+        </View>
+      </Sheet>
 
       <Sheet visible={editing} onClose={() => setEditing(false)} title="Sửa thông tin sách">
         <View style={{ paddingHorizontal: space.lg, gap: space.md }}>

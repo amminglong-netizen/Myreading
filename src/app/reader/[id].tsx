@@ -13,12 +13,14 @@ import { Ionicons } from '@expo/vector-icons';
 import { copyText } from '@/ui/clipboard';
 import * as Haptics from 'expo-haptics';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { BookmarksRepo, BooksRepo, ChaptersRepo, ProgressRepo } from '@/storage/repositories';
+import { BookmarksRepo, BooksRepo, ChaptersRepo, PolishedRepo, ProgressRepo } from '@/storage/repositories';
 import type { Book, Bookmark, Chapter, ChapterMeta } from '@/storage/models';
 import { useLibrary, useSettings } from '@/stores';
 import { READER_HTML } from '@/reader/readerHtml';
 import { runtimeSettings, THEMES } from '@/reader/settings';
 import { ReadingSettingsPanel } from '@/reader/ReadingSettingsPanel';
+import { AiPanel } from '@/reader/AiPanel';
+import { useAiJob } from '@/services/ai';
 import { COPY_LIMIT_CHARS, displayNumber, planRange, rangeLabel, resolveChapter } from '@/reader/copyRange';
 import { TocList } from '@/ui/TocList';
 import { Button, EmptyState, IconButton, ProgressBar, Sheet } from '@/ui/components';
@@ -42,9 +44,12 @@ interface PositionMsg {
   atEnd: boolean;
 }
 
-type SheetKind = 'settings' | 'toc' | 'more' | 'copy' | 'mark' | null;
+type SheetKind = 'settings' | 'toc' | 'more' | 'copy' | 'mark' | 'ai' | null;
 
-function chapterText(ch: Chapter): string {
+/** A chapter as displayed: the original text, or its AI-edited version. */
+type ShownChapter = Chapter & { polished?: boolean };
+
+function chapterText(ch: ShownChapter): string {
   return [ch.title, ...ch.paragraphs].join('\n\n');
 }
 
@@ -150,30 +155,44 @@ export default function ReaderScreen() {
     };
   }, [bookId, params.chapter, params.paragraph, params.offset]);
 
+  const polishedCache = useRef<Map<string, string[] | null>>(new Map());
+  const showPolishedRef = useRef(settings.showPolished);
+  const [polishedIds, setPolishedIds] = useState<Set<string>>(new Set());
+  const polishedIdsRef = useRef<Set<string>>(new Set());
+  const polishedLoaded = useRef(false);
+
   const getChapter = useCallback(
-    async (idx: number): Promise<Chapter | null> => {
-      const cached = chapterCache.current.get(idx);
-      if (cached) return cached;
-      const ch = await ChaptersRepo.getByIndex(bookId, idx);
-      if (ch) {
-        chapterCache.current.set(idx, ch);
-        if (chapterCache.current.size > 6) {
-          const first = chapterCache.current.keys().next().value;
-          if (first !== undefined && first !== idx) chapterCache.current.delete(first);
+    async (idx: number): Promise<ShownChapter | null> => {
+      let ch = chapterCache.current.get(idx) ?? null;
+      if (!ch) {
+        ch = await ChaptersRepo.getByIndex(bookId, idx);
+        if (ch) {
+          chapterCache.current.set(idx, ch);
+          if (chapterCache.current.size > 6) {
+            const first = chapterCache.current.keys().next().value;
+            if (first !== undefined && first !== idx) chapterCache.current.delete(first);
+          }
         }
       }
-      return ch;
+      if (!ch || !showPolishedRef.current) return ch;
+      if (!polishedCache.current.has(ch.id)) {
+        const p = await PolishedRepo.get(ch.id);
+        polishedCache.current.set(ch.id, p && p.paragraphs.length === ch.paragraphs.length ? p.paragraphs : null);
+      }
+      const pol = polishedCache.current.get(ch.id);
+      return pol ? { ...ch, paragraphs: pol, polished: true } : ch;
     },
     [bookId],
   );
 
   const runtimeChapter = useCallback(
-    (ch: Chapter) => ({
+    (ch: ShownChapter) => ({
       id: ch.id,
       index: ch.idx,
       title: ch.title,
       paragraphs: ch.paragraphs,
-      marks: bookmarksRef.current
+      // Highlights point into the original text; they are shown on the original only.
+      marks: ch.polished ? [] : bookmarksRef.current
         .filter((b) => b.kind === 'highlight' && b.chapterId === ch.id && b.endOffset !== null)
         .map((b) => ({ id: b.id, i: b.paragraph, start: b.charOffset, end: b.endOffset })),
     }),
@@ -190,6 +209,37 @@ export default function ReaderScreen() {
     },
     [getChapter, runtimeChapter, send],
   );
+
+  /** Re-renders the chapter being read (same position), e.g. after switching original/edited text. */
+  const reloadCurrent = useCallback(async () => {
+    const a = lastPosition.current?.anchor;
+    await loadChapter(currentIdx.current, a ? { anchor: a } : { at: 'start' });
+  }, [loadChapter]);
+
+  const aiVersion = useAiJob((s) => s.version);
+  useEffect(() => {
+    let alive = true;
+    PolishedRepo.ids(bookId).then((ids) => {
+      if (!alive) return;
+      const prev = polishedIdsRef.current;
+      for (const id of ids) if (!prev.has(id)) polishedCache.current.delete(id);
+      const cur = metasRef.current[currentIdx.current]?.id;
+      polishedIdsRef.current = ids;
+      setPolishedIds(ids);
+      // The chapter being read was just edited: re-render it with the edited text.
+      if (cur && ids.has(cur) && !prev.has(cur) && polishedLoaded.current && showPolishedRef.current) void reloadCurrent();
+      polishedLoaded.current = true;
+    });
+    return () => {
+      alive = false;
+    };
+  }, [bookId, aiVersion, reloadCurrent]);
+
+  useEffect(() => {
+    if (showPolishedRef.current === settings.showPolished) return;
+    showPolishedRef.current = settings.showPolished;
+    if (contentShown) void reloadCurrent();
+  }, [settings.showPolished, contentShown, reloadCurrent]);
 
   // ---------- progress ----------
 
@@ -498,8 +548,12 @@ export default function ReaderScreen() {
     setSheet(null);
     const label = rangeLabel(metasRef.current, plan.from, plan.to);
     const text = (async () => {
-      const chapters = await ChaptersRepo.getRange(bookId, plan.from, plan.to);
-      return chapters.map(chapterText).join('\n\n\n');
+      const parts: string[] = [];
+      for (let i = plan.from; i <= plan.to; i++) {
+        const ch = await getChapter(i);
+        if (ch) parts.push(chapterText(ch));
+      }
+      return parts.join('\n\n\n');
     })();
     copyText(text)
       .then(() =>
@@ -610,6 +664,7 @@ export default function ReaderScreen() {
         <>
           <View pointerEvents="none" style={[styles.quietTop, { top: insets.top + 4, left: settings.paddingH, right: settings.paddingH }]}>
             <Text numberOfLines={1} style={[styles.quietText, { color: theme.muted }]}>
+              {settings.showPolished && polishedIds.has(meta.id) ? '✦ ' : ''}
               {meta.title}
             </Text>
           </View>
@@ -657,6 +712,12 @@ export default function ReaderScreen() {
                 {meta?.title}
               </Text>
             </View>
+            <IconButton
+              name={meta && polishedIds.has(meta.id) && settings.showPolished ? 'sparkles' : 'sparkles-outline'}
+              label="Biên tập bằng AI"
+              color={meta && polishedIds.has(meta.id) && settings.showPolished ? theme.accent : theme.chromeText}
+              onPress={() => setSheet('ai')}
+            />
             <IconButton
               name={currentBookmark ? 'bookmark' : 'bookmark-outline'}
               label={currentBookmark ? 'Bỏ dấu trang' : 'Thêm dấu trang'}
@@ -774,6 +835,24 @@ export default function ReaderScreen() {
         <SheetRow icon="git-merge-outline" title="Chỉnh sửa chương" theme={theme} onPress={() => { setSheet(null); router.push({ pathname: '/book/[id]/edit', params: { id: bookId } }); }} />
         <SheetRow icon="information-circle-outline" title="Chi tiết sách" theme={theme} onPress={() => { setSheet(null); router.push({ pathname: '/book/[id]', params: { id: bookId } }); }} />
         <SheetRow icon="settings-outline" title="Tất cả cài đặt đọc" theme={theme} onPress={() => { setSheet(null); router.push('/settings'); }} />
+      </Sheet>
+
+      <Sheet visible={sheet === 'ai'} onClose={() => setSheet(null)} title="Biên tập bằng AI" background={theme.chrome} textColor={theme.chromeText} height="80%">
+        {meta ? (
+          <AiPanel
+            bookId={bookId}
+            chapterIdx={pos.idx}
+            chapterTitle={meta.title}
+            isPolished={polishedIds.has(meta.id)}
+            showPolished={settings.showPolished}
+            onToggleShow={(v) => updateSettings({ showPolished: v })}
+            onDone={() => {
+              polishedCache.current.clear();
+              void reloadCurrent();
+            }}
+            theme={theme}
+          />
+        ) : null}
       </Sheet>
 
       <Sheet visible={sheet === 'mark'} onClose={() => setSheet(null)} title="Đoạn đánh dấu" background={theme.chrome} textColor={theme.chromeText}>

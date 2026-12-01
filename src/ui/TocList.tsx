@@ -97,7 +97,7 @@ export function TocList({
                   {item.title}
                 </Txt>
                 <Txt variant="caption" color={colors.muted} numberOfLines={1}>
-                  {[item.volume, item.startPage ? `tr. ${item.startPage}` : null, `${Math.max(1, Math.round(item.charCount / 1000))}k ký tự`]
+                  {[item.volume, item.startPage && item.origin !== 'web' ? `tr. ${item.startPage}` : null, `${Math.max(1, Math.round(item.charCount / 1000))}k ký tự`]
                     .filter(Boolean)
                     .join(' · ')}
                 </Txt>

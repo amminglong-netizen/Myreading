@@ -7,7 +7,7 @@ import type { DetectionWarning, OutlineEntry, PageText } from '../core/types';
 import { applyRemap, type EditableChapter, type Remap } from '../core/chapters/operations';
 import { newId } from './db.web';
 import { keysByIndex, req, tx } from './idb.web';
-import type { Book, Bookmark, Chapter, ChapterMeta, Progress } from './models';
+import type { Book, Bookmark, Chapter, ChapterMeta, PolishedChapter, Progress } from './models';
 
 type BookRow = Omit<Book, 'percent'> & { outline: OutlineEntry[] | null };
 type ChapterRow = ChapterMeta;
@@ -18,7 +18,7 @@ interface ContentRow {
 }
 type RawRow = PageText & { bookId: string };
 
-const ALL = ['books', 'chapters', 'contents', 'raw_pages', 'progress', 'bookmarks', 'settings'];
+const ALL = ['books', 'chapters', 'contents', 'raw_pages', 'progress', 'bookmarks', 'settings', 'polished'];
 const range = (bookId: string) => IDBKeyRange.bound([bookId, -Infinity], [bookId, Infinity]);
 
 function toBook(r: BookRow, percent: number | undefined): Book {
@@ -83,7 +83,7 @@ export const BooksRepo = {
     patch: Partial<{
       title: string; author: string | null; pageCount: number | null; coverPath: string | null; status: Book['status'];
       statusDetail: string | null; error: string | null; warnings: DetectionWarning[]; favorite: boolean; finished: boolean;
-      lastReadAt: number | null; outline: OutlineEntry[] | null; fileHash: string | null;
+      lastReadAt: number | null; outline: OutlineEntry[] | null; fileHash: string | null; sourceUrl: string | null;
     }>,
   ): Promise<void> {
     await tx(['books'], 'readwrite', async (t) => {
@@ -101,7 +101,7 @@ export const BooksRepo = {
   },
   async remove(id: string): Promise<void> {
     await tx(ALL, 'readwrite', async (t) => {
-      for (const store of ['chapters', 'contents', 'raw_pages', 'bookmarks']) {
+      for (const store of ['chapters', 'contents', 'raw_pages', 'bookmarks', 'polished']) {
         const s = t.objectStore(store);
         for (const k of await keysByIndex(s, 'book', id)) await req(s.delete(k));
       }
@@ -176,9 +176,18 @@ export const ChaptersRepo = {
     });
   },
   async replaceAll(bookId: string, chapters: ChapterInput[], remaps: Remap[] = []): Promise<string[]> {
-    return tx(['books', 'chapters', 'contents', 'progress', 'bookmarks'], 'readwrite', async (t) => {
+    return tx(['books', 'chapters', 'contents', 'progress', 'bookmarks', 'polished'], 'readwrite', async (t) => {
       const cs = t.objectStore('chapters');
       const ct = t.objectStore('contents');
+      // AI-edited versions stay valid only for chapters whose text is unchanged.
+      const oldContents = (await req(ct.index('book').getAll(bookId))) as ContentRow[];
+      const unchanged = new Set(
+        chapters
+          .filter((c) => c.id && JSON.stringify(oldContents.find((o) => o.id === c.id)?.paragraphs) === JSON.stringify(c.paragraphs.map((p) => p.replace(/[\r\n]+/g, ' '))))
+          .map((c) => c.id as string),
+      );
+      const pol = t.objectStore('polished');
+      for (const o of oldContents) if (!unchanged.has(o.id)) await req(pol.delete(o.id));
       for (const k of await keysByIndex(cs, 'book', bookId)) await req(cs.delete(k));
       for (const k of await keysByIndex(ct, 'book', bookId)) await req(ct.delete(k));
       const ids: string[] = [];
@@ -227,6 +236,32 @@ export const ChaptersRepo = {
         await req(bs.put({ ...bm, chapterId: pos.chapterId, chapterIdx: idx, paragraph: pos.paragraph, charOffset: pos.offset }));
       }
       return ids;
+    });
+  },
+  /** Appends chapters at the end of a book without rewriting existing ones (web downloads). */
+  async append(bookId: string, chapters: ChapterInput[]): Promise<void> {
+    if (!chapters.length) return;
+    await tx(['books', 'chapters', 'contents'], 'readwrite', async (t) => {
+      const metas = await metasOf(t, bookId);
+      let idx = metas.length;
+      let charStart = metas.reduce((n, m) => n + m.charCount, 0);
+      for (const c of chapters) {
+        const id = c.id ?? newId() + idx.toString(36);
+        const paragraphs = c.paragraphs.map((p) => p.replace(/[\r\n]+/g, ' '));
+        const chars = paragraphs.reduce((n, p) => n + p.length, 0) + c.title.length;
+        const meta: ChapterRow = {
+          id, bookId, idx, number: c.number, title: c.title, name: c.name, volume: c.volume,
+          paragraphCount: paragraphs.length, charCount: chars, charStart, startPage: c.startPage ?? null,
+          origin: c.origin ?? null, readAt: c.readAt ?? null,
+        };
+        await req(t.objectStore('chapters').put(meta));
+        await req(t.objectStore('contents').put({ id, bookId, paragraphs } satisfies ContentRow));
+        idx++;
+        charStart += chars;
+      }
+      const books = t.objectStore('books');
+      const b = (await req(books.get(bookId))) as BookRow | undefined;
+      if (b) await req(books.put({ ...b, chapterCount: idx, totalChars: charStart, updatedAt: Date.now() }));
     });
   },
   async rename(chapterId: string, title: string): Promise<void> {
@@ -378,6 +413,27 @@ export const SettingsRepo = {
   async set<T>(key: string, value: T): Promise<void> {
     await tx(['settings'], 'readwrite', async (t) => {
       await req(t.objectStore('settings').put({ key, value }));
+    });
+  },
+};
+
+// ---------- AI-edited chapters ----------
+
+export const PolishedRepo = {
+  async get(chapterId: string): Promise<PolishedChapter | null> {
+    return tx(['polished'], 'readonly', async (t) => ((await req(t.objectStore('polished').get(chapterId))) as PolishedChapter | undefined) ?? null);
+  },
+  async ids(bookId: string): Promise<Set<string>> {
+    return tx(['polished'], 'readonly', async (t) => new Set(((await req(t.objectStore('polished').index('book').getAllKeys(bookId))) as string[])));
+  },
+  async put(p: PolishedChapter): Promise<void> {
+    await tx(['polished'], 'readwrite', async (t) => {
+      await req(t.objectStore('polished').put(p));
+    });
+  },
+  async remove(chapterId: string): Promise<void> {
+    await tx(['polished'], 'readwrite', async (t) => {
+      await req(t.objectStore('polished').delete(chapterId));
     });
   },
 };

@@ -99,6 +99,18 @@ const MIGRATIONS: string[] = [
     value TEXT NOT NULL
   );
   `,
+  // v2: books imported from websites + AI-edited chapter versions
+  `
+  ALTER TABLE books ADD COLUMN source_url TEXT;
+  CREATE TABLE IF NOT EXISTS polished (
+    chapter_id TEXT PRIMARY KEY NOT NULL,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    paragraphs TEXT NOT NULL,
+    model TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS polished_book ON polished(book_id);
+  `,
 ];
 
 let dbPromise: Promise<DB> | null = null;

@@ -1,0 +1,63 @@
+import { chapterUrl, extractChapter, innerHtmlAt, normalizeUrl, parseChapterUrl, titleFromSlug } from '../src/core/web/extract';
+
+const para = (i: number) => `Đây là đoạn văn số ${i}, Phương Bình cùng Diêu Tuấn tụ hợp ở phía Đông khu căn cứ.`;
+
+function page(content: string, opts: { title?: string; h1?: string } = {}) {
+  return `<!DOCTYPE html><html><head><title>${opts.title ?? 'Chương 402: Dân quốc lão quái vật tính toán - Thần Bí Khôi Phục: Ta Không Làm Người - Mê Truyện Chữ'}</title>
+  <meta property="og:title" content="Chương 402: Dân quốc lão quái vật tính toán - Thần Bí Khôi Phục: Ta Không Làm Người">
+  <script>var ads = "<p>không phải truyện</p>";</script><style>.x{}</style></head>
+  <body><nav><a href="/">Trang chủ</a> » <a href="/truyen/than-bi-khoi-phuc-ta-khong-lam-nguoi">Thần Bí Khôi Phục: Ta Không Làm Người</a></nav>
+  <h1 class="title">${opts.h1 ?? 'Chương 402: Dân quốc lão quái vật tính toán.'}</h1>
+  <div class="nav"><a href="/truyen/x/chuong-401">Chương trước</a><a href="/truyen/x/chuong-403">Chương sau</a></div>
+  <div class="tools"><span>Cấu hình</span><span>Mục lục</span></div>
+  ${content}
+  <div class="nav"><a>Chương trước</a> <a>Chương sau</a></div><footer>Bản quyền © site</footer></body></html>`;
+}
+
+describe('chapter URLs', () => {
+  it('parses metruyenchu-style chapter links and builds the next ones', () => {
+    const u = parseChapterUrl('https://metruyenchu.co/truyen/than-bi-khoi-phuc-ta-khong-lam-nguoi/chuong-402');
+    expect(u).toMatchObject({ number: 402, slug: 'than-bi-khoi-phuc-ta-khong-lam-nguoi' });
+    expect(chapterUrl(u!.template, 403)).toBe('https://metruyenchu.co/truyen/than-bi-khoi-phuc-ta-khong-lam-nguoi/chuong-403');
+    expect(u!.novelUrl).toBe('https://metruyenchu.co/truyen/than-bi-khoi-phuc-ta-khong-lam-nguoi');
+  });
+  it('handles other common patterns and missing protocol', () => {
+    expect(chapterUrl(parseChapterUrl('truyenfull.vn/abc/chuong-12/')!.template, 13)).toBe('https://truyenfull.vn/abc/chuong-13/');
+    expect(parseChapterUrl('https://site.com/book/chapter-7.html')!.number).toBe(7);
+    expect(parseChapterUrl('https://site.com/truyen/abc')).toBeNull();
+    expect(normalizeUrl('not a url')).toBeNull();
+  });
+  it('makes a readable fallback title from a slug', () => {
+    expect(titleFromSlug('ta-khong-lam-nguoi')).toBe('Ta Khong Lam Nguoi');
+  });
+});
+
+describe('chapter extraction', () => {
+  it('reads paragraphs from a content container, ignoring navigation and scripts', () => {
+    const html = page(`<div id="chapter-content">${[1, 2, 3].map((i) => `<p>${para(i)}</p>`).join('')}<p>“Đây là em họ của ta, Diêu Đồng.”</p></div>`);
+    const c = extractChapter(html, { slug: 'than-bi-khoi-phuc-ta-khong-lam-nguoi' });
+    expect(c.title).toBe('Chương 402: Dân quốc lão quái vật tính toán.');
+    expect(c.number).toBe(402);
+    expect(c.paragraphs).toEqual([para(1), para(2), para(3), '“Đây là em họ của ta, Diêu Đồng.”']);
+    expect(c.novelTitle).toBe('Thần Bí Khôi Phục: Ta Không Làm Người');
+  });
+  it('splits <br>-separated text and decodes entities', () => {
+    const html = page(`<div class="chapter-c">${para(1)}<br><br>${para(2)}&nbsp;&hellip;<br/>Hắn gật đầu &amp; đi.</div>`);
+    const c = extractChapter(html);
+    expect(c.paragraphs).toEqual([para(1), `${para(2)} …`, 'Hắn gật đầu & đi.']);
+  });
+  it('handles nested elements of the same tag inside the container', () => {
+    const html = page(`<div class="content"><div class="ads">Quảng cáo</div>${[1, 2].map((i) => `<div>${para(i)}</div>`).join('')}</div><div>${'x'.repeat(10)}</div>`);
+    const c = extractChapter(html);
+    expect(c.paragraphs).toEqual(['Quảng cáo', para(1), para(2)]);
+  });
+  it('falls back to the longest run of story text when no container is recognised', () => {
+    const html = page(`<main><section>${[1, 2, 3, 4].map((i) => `<p>${para(i)}</p>`).join('')}</section></main>`);
+    const c = extractChapter(html);
+    expect(c.paragraphs).toEqual([para(1), para(2), para(3), para(4)]);
+  });
+  it('balances tags when extracting inner HTML', () => {
+    const html = '<div a><div>x</div><div><div>y</div></div></div><div>z</div>';
+    expect(innerHtmlAt(html, 0)).toBe('<div>x</div><div><div>y</div></div>');
+  });
+});

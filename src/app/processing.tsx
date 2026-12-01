@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useJobs, useLibrary, type JobState } from '@/stores';
 import { cancelProcessing, retryBook } from '@/services/processing';
+import { downloadMore } from '@/services/webImport';
 import { BookCover } from '@/ui/BookCover';
 import { Button, Card, EmptyState, ProgressBar, Txt } from '@/ui/components';
 import { formatBytes } from '@/ui/format';
@@ -12,6 +13,7 @@ import { space, useAppColors } from '@/ui/theme';
 const STAGE_LABEL: Record<JobState['stage'], string> = {
   queued: 'Đang chờ',
   copying: 'Đang sao chép tệp',
+  downloading: 'Đang tải chương từ web',
   opening: 'Đang mở tệp',
   extracting: 'Đang trích xuất văn bản',
   rendering: 'Đang tạo ảnh bìa',
@@ -83,7 +85,15 @@ export default function ProcessingScreen() {
                 {item.stage === 'needs_ocr' || item.stage === 'ocr_review' ? (
                   <Button compact title={item.stage === 'ocr_review' ? 'Kiểm tra OCR' : 'Chạy OCR'} icon="scan-outline" onPress={() => router.push({ pathname: '/book/[id]/ocr', params: { id: item.bookId } })} />
                 ) : null}
-                {item.stage === 'error' && book ? <Button compact kind="secondary" title="Thử lại" icon="refresh" onPress={() => retryBook(item.bookId)} /> : null}
+                {item.stage === 'error' && book ? (
+                  <Button
+                    compact
+                    kind="secondary"
+                    title={book.format === 'web' ? 'Tải tiếp' : 'Thử lại'}
+                    icon="refresh"
+                    onPress={() => (book.format === 'web' ? downloadMore(item.bookId, Math.max(10, item.total - item.done)).catch(() => undefined) : retryBook(item.bookId))}
+                  />
+                ) : null}
                 {running && item.stage !== 'queued' ? <Button compact kind="ghost" title="Huỷ" onPress={() => cancelProcessing(item.bookId)} /> : null}
                 {book ? <Button compact kind="ghost" title="Chi tiết" onPress={() => router.push({ pathname: '/book/[id]', params: { id: item.bookId } })} /> : null}
               </View>

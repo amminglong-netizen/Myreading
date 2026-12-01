@@ -19,6 +19,8 @@ export interface Book {
   filePath: string;
   fileSize: number;
   fileHash: string | null;
+  /** For books imported from a website: chapter URL template with "{n}". */
+  sourceUrl?: string | null;
   pageCount: number | null;
   coverPath: string | null;
   status: BookStatus;
@@ -85,5 +87,14 @@ export interface Bookmark {
   excerpt: string;
   note: string | null;
   percent: number | null;
+  createdAt: number;
+}
+
+/** AI-edited ("biên tập") version of a chapter, aligned paragraph-by-paragraph with the original. */
+export interface PolishedChapter {
+  chapterId: string;
+  bookId: string;
+  paragraphs: string[];
+  model: string;
   createdAt: number;
 }

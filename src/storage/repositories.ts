@@ -5,7 +5,7 @@ import type { DetectionWarning, PageText, OutlineEntry } from '../core/types';
 import type { EditableChapter, Remap } from '../core/chapters/operations';
 import { applyRemap } from '../core/chapters/operations';
 import { getDb, newId, type DB } from './db';
-import type { Book, Bookmark, BookmarkKind, Chapter, ChapterMeta, Progress } from './models';
+import type { Book, Bookmark, BookmarkKind, Chapter, ChapterMeta, PolishedChapter, Progress } from './models';
 
 // ---------- helpers ----------
 
@@ -39,6 +39,7 @@ interface BookRow {
   file_path: string;
   file_size: number;
   file_hash: string | null;
+  source_url: string | null;
   page_count: number | null;
   cover_path: string | null;
   status: Book['status'];
@@ -65,6 +66,7 @@ function toBook(r: BookRow): Book {
     filePath: r.file_path,
     fileSize: r.file_size,
     fileHash: r.file_hash,
+    sourceUrl: r.source_url ?? null,
     pageCount: r.page_count,
     coverPath: r.cover_path,
     status: r.status,
@@ -104,20 +106,20 @@ export const BooksRepo = {
     const db = await getDb();
     const now = Date.now();
     await db.runAsync(
-      `INSERT INTO books (id, title, author, format, file_name, file_path, file_size, file_hash, page_count, cover_path, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      b.id, b.title, b.author, b.format, b.fileName, b.filePath, b.fileSize, b.fileHash, b.pageCount, b.coverPath ?? null, b.status, now, now,
+      `INSERT INTO books (id, title, author, format, file_name, file_path, file_size, file_hash, page_count, cover_path, status, source_url, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      b.id, b.title, b.author, b.format, b.fileName, b.filePath, b.fileSize, b.fileHash, b.pageCount, b.coverPath ?? null, b.status, b.sourceUrl ?? null, now, now,
     );
   },
   async update(id: string, patch: Partial<{
     title: string; author: string | null; pageCount: number | null; coverPath: string | null; status: Book['status'];
     statusDetail: string | null; error: string | null; warnings: DetectionWarning[]; favorite: boolean; finished: boolean;
-    lastReadAt: number | null; outline: OutlineEntry[] | null; fileHash: string | null;
+    lastReadAt: number | null; outline: OutlineEntry[] | null; fileHash: string | null; sourceUrl: string | null;
   }>): Promise<void> {
     const map: Record<string, string> = {
       title: 'title', author: 'author', pageCount: 'page_count', coverPath: 'cover_path', status: 'status',
       statusDetail: 'status_detail', error: 'error', warnings: 'warnings', favorite: 'favorite', finished: 'finished',
-      lastReadAt: 'last_read_at', outline: 'outline', fileHash: 'file_hash',
+      lastReadAt: 'last_read_at', outline: 'outline', fileHash: 'file_hash', sourceUrl: 'source_url',
     };
     const sets: string[] = [];
     const values: (string | number | null)[] = [];
@@ -148,6 +150,7 @@ export const BooksRepo = {
       await txn.runAsync('DELETE FROM progress WHERE book_id = ?', id);
       await txn.runAsync('DELETE FROM chapters WHERE book_id = ?', id);
       await txn.runAsync('DELETE FROM raw_pages WHERE book_id = ?', id);
+      await txn.runAsync('DELETE FROM polished WHERE book_id = ?', id);
       await txn.runAsync('DELETE FROM books WHERE id = ?', id);
     });
   },
@@ -279,11 +282,48 @@ export const ChaptersRepo = {
     const db = await getDb();
     let ids: string[] = [];
     await db.withExclusiveTransactionAsync(async (txn) => {
+      // AI-edited versions stay valid only for chapters whose text is unchanged.
+      const before = await txn.getAllAsync<{ id: string; content: string }>('SELECT id, content FROM chapters WHERE book_id = ?', bookId);
+      const oldContent = new Map(before.map((r) => [r.id, r.content]));
+      for (const c of chapters) {
+        if (c.id && oldContent.get(c.id) === encodeParagraphs(c.paragraphs)) oldContent.delete(c.id);
+      }
+      for (const staleId of oldContent.keys()) await txn.runAsync('DELETE FROM polished WHERE chapter_id = ?', staleId);
       ids = await writeChapters(txn as unknown as DB, bookId, chapters);
       if (remaps.length) await remapPositions(txn as unknown as DB, bookId, remaps);
       await fixChapterIndices(txn as unknown as DB, bookId);
     });
     return ids;
+  },
+  /** Appends chapters at the end of a book without rewriting existing ones (web downloads). */
+  async append(bookId: string, chapters: ChapterInput[]): Promise<void> {
+    if (!chapters.length) return;
+    const db = await getDb();
+    await db.withExclusiveTransactionAsync(async (txn) => {
+      const last = await txn.getFirstAsync<{ n: number; chars: number }>(
+        'SELECT COUNT(*) AS n, COALESCE(SUM(char_count), 0) AS chars FROM chapters WHERE book_id = ?', bookId,
+      );
+      let idx = last?.n ?? 0;
+      let charStart = last?.chars ?? 0;
+      const stmt = await txn.prepareAsync(
+        `INSERT INTO chapters (id, book_id, idx, number, title, name, volume, content, paragraph_count, char_count, char_start, start_page, origin, read_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      try {
+        for (const c of chapters) {
+          const chars = c.paragraphs.reduce((n, p) => n + p.length, 0) + c.title.length;
+          await stmt.executeAsync(
+            c.id ?? newId() + idx.toString(36), bookId, idx, c.number, c.title, c.name, c.volume, encodeParagraphs(c.paragraphs),
+            c.paragraphs.length, chars, charStart, c.startPage ?? null, c.origin ?? null, c.readAt ?? null,
+          );
+          idx++;
+          charStart += chars;
+        }
+      } finally {
+        await stmt.finalizeAsync();
+      }
+      await txn.runAsync('UPDATE books SET chapter_count = ?, total_chars = ?, updated_at = ? WHERE id = ?', idx, charStart, Date.now(), bookId);
+    });
   },
   async rename(chapterId: string, title: string): Promise<void> {
     const db = await getDb();
@@ -553,5 +593,34 @@ export const SettingsRepo = {
       'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       key, JSON.stringify(value),
     );
+  },
+};
+
+// ---------- AI-edited chapters ----------
+
+export const PolishedRepo = {
+  async get(chapterId: string): Promise<PolishedChapter | null> {
+    const db = await getDb();
+    const r = await db.getFirstAsync<{ chapter_id: string; book_id: string; paragraphs: string; model: string; created_at: number }>(
+      'SELECT * FROM polished WHERE chapter_id = ?', chapterId,
+    );
+    return r ? { chapterId: r.chapter_id, bookId: r.book_id, paragraphs: parseJson<string[]>(r.paragraphs, []), model: r.model, createdAt: r.created_at } : null;
+  },
+  async ids(bookId: string): Promise<Set<string>> {
+    const db = await getDb();
+    const rows = await db.getAllAsync<{ chapter_id: string }>('SELECT chapter_id FROM polished WHERE book_id = ?', bookId);
+    return new Set(rows.map((r) => r.chapter_id));
+  },
+  async put(p: PolishedChapter): Promise<void> {
+    const db = await getDb();
+    await db.runAsync(
+      `INSERT INTO polished (chapter_id, book_id, paragraphs, model, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(chapter_id) DO UPDATE SET paragraphs = excluded.paragraphs, model = excluded.model, created_at = excluded.created_at`,
+      p.chapterId, p.bookId, JSON.stringify(p.paragraphs), p.model, p.createdAt,
+    );
+  },
+  async remove(chapterId: string): Promise<void> {
+    const db = await getDb();
+    await db.runAsync('DELETE FROM polished WHERE chapter_id = ?', chapterId);
   },
 };

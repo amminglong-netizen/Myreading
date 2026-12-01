@@ -23,6 +23,8 @@ export interface ReaderSettings {
   tapZones: boolean;
   pageAnimation: boolean;
   keepAwake: boolean;
+  /** Show the AI-edited version of chapters when one exists. */
+  showPolished: boolean;
 }
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
@@ -42,6 +44,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   tapZones: true,
   pageAnimation: true,
   keepAwake: true,
+  showPolished: true,
 };
 
 export const LIMITS = {

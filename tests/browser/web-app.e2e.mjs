@@ -183,6 +183,59 @@ await test('deep link refresh works (GitHub Pages 404 fallback)', async () => {
   await frame().locator('h1.ch-title').first().waitFor({ timeout: 20000 });
 });
 
+await test('imports a novel from a chapter link (proxy mocked) and reads it', async () => {
+  const fake = (n) => `<html><head><title>Chương ${n}: Ma Vật ẩn thân ${n} - Thần Bí Khôi Phục - Mê Truyện Chữ</title></head><body>
+    <h1>Chương ${n}: Ma Vật ẩn thân ${n}</h1><div>Mục lục</div><div id="chapter-content">
+    <p>Ở phía Đông khu căn cứ, Phương Bình cùng Diêu Tuấn tụ hợp lần thứ ${n}.</p>
+    <p>Bên đối phương còn có một cô gái trẻ tuổi, người mặc áo Tshirt màu hồng.</p>
+    <p>“Đây là em họ của ta, Diêu Đồng.”</p></div></body></html>`;
+  await page.route('https://corsproxy.io/**', (route) => {
+    const target = decodeURIComponent(new URL(route.request().url()).searchParams.get('url') ?? '');
+    const n = parseInt(/chuong-(\d+)/.exec(target)?.[1] ?? '0', 10);
+    if (n >= 400 && n <= 405) route.fulfill({ status: 200, contentType: 'text/html', body: fake(n) });
+    else route.fulfill({ status: 404, body: 'not found' });
+  });
+  await page.goto(`${origin}/${REPO}/web/import`);
+  await page.getByPlaceholder('https://…/chuong-1').fill('https://metruyenchu.co/truyen/than-bi-khoi-phuc-ta-khong-lam-nguoi/chuong-402');
+  await page.getByRole('button', { name: 'Kiểm tra link' }).click();
+  await page.getByText('Chương 402: Ma Vật ẩn thân 402').waitFor({ timeout: 15000 });
+  await shot('web-10-link-preview.png');
+  await page.getByRole('button', { name: /Tải 100 chương/ }).click();
+  await page.getByText(/Đã hết chương mới \(dừng ở chương 405\)/).waitFor({ timeout: 30000 });
+  await page.goto(`${origin}/${REPO}/web/`);
+  await page.getByText('Thần Bí Khôi Phục', { exact: true }).first().click();
+  await frame().locator('h1.ch-title', { hasText: 'Chương 402' }).waitFor({ timeout: 15000 });
+});
+
+await test('AI editing: key, edit the chapter (API mocked), toggle original/edited', async () => {
+  let body = null;
+  await page.route('https://api.anthropic.com/v1/messages', async (route) => {
+    body = JSON.parse(route.request().postData());
+    const headers = route.request().headers();
+    assert.equal(headers['anthropic-dangerous-direct-browser-access'], 'true');
+    const user = body.messages[0].content;
+    const lines = [...user.matchAll(/^\[(\d+)\] (.*)$/gm)].map((m) => `[${m[1]}] ✎ ${m[2]}`);
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*' },
+      body: JSON.stringify({ content: [{ type: 'text', text: lines.join('\n') }], usage: { input_tokens: 500, output_tokens: 400 }, stop_reason: 'end_turn' }),
+    });
+  });
+  await page.mouse.click(195, 420);
+  await page.getByRole('button', { name: 'Biên tập bằng AI' }).click();
+  await page.getByPlaceholder('sk-ant-…').fill('sk-ant-test-key');
+  await page.getByRole('button', { name: 'Lưu khoá' }).click();
+  await page.getByRole('button', { name: 'Biên tập chương này' }).click();
+  await page.getByText('✦ Đã có bản biên tập').waitFor({ timeout: 15000 });
+  assert.equal(body.model, 'claude-haiku-5-5');
+  await frame().locator('p', { hasText: '✎ Ở phía Đông' }).waitFor({ timeout: 10000 });
+  await shot('web-11-ai-panel.png');
+  await page.getByRole('switch').first().click(); // show original
+  await frame().locator('p', { hasText: /^Ở phía Đông/ }).waitFor({ timeout: 10000 });
+  assert.equal(await frame().locator('p', { hasText: '✎' }).count(), 0);
+});
+
 await test('book detail: delete with confirmation empties the library', async () => {
   await page.goto(`${origin}/${REPO}/web/`);
   await page.getByRole('button', { name: 'Chi tiết sách' }).first().click();
@@ -190,6 +243,13 @@ await test('book detail: delete with confirmation empties the library', async ()
   await shot('web-08-detail.png');
   page.once('dialog', (d) => d.accept());
   await page.getByText('Xoá sách').click();
+  await page.waitForURL(/\/web\/?$/, { timeout: 10000 });
+  const left = await page.getByRole('button', { name: 'Chi tiết sách' }).count();
+  if (left > 0) {
+    await page.getByRole('button', { name: 'Chi tiết sách' }).first().click();
+    page.once('dialog', (d) => d.accept());
+    await page.getByText('Xoá sách').click();
+  }
   await page.getByText('Thư viện đang trống').waitFor({ timeout: 10000 });
 });
 

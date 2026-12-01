@@ -4,7 +4,7 @@
  * be unit-tested in Node and reused by every engine.
  */
 
-export type SourceFormat = 'pdf' | 'epub' | 'txt' | 'docx';
+export type SourceFormat = 'pdf' | 'epub' | 'txt' | 'docx' | 'web';
 
 /** A single text line reconstructed from a document page. Geometry is optional (TXT/OCR have none). */
 export interface TextLine {

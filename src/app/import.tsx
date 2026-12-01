@@ -8,6 +8,7 @@ import { importFiles, pickFiles, type PickedFile } from '@/services/processing';
 import { Badge, Button, Card, IconButton, Txt } from '@/ui/components';
 import { formatBytes } from '@/ui/format';
 import { space, useAppColors } from '@/ui/theme';
+import { WebImportCard } from '@/ui/WebImportCard';
 
 const FORMAT_ICON: Record<string, React.ComponentProps<typeof Ionicons>['name']> = {
   pdf: 'document-text-outline',
@@ -81,7 +82,10 @@ export default function ImportScreen() {
         data={files}
         keyExtractor={(f) => f.uri}
         contentContainerStyle={{ padding: space.lg, gap: space.md, paddingBottom: 140 + insets.bottom }}
+        keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
+          <View style={{ gap: space.md }}>
+          <WebImportCard />
           <Card style={{ gap: space.md, marginBottom: space.sm }}>
             <Txt variant="title">Thêm sách từ thiết bị</Txt>
             <Txt variant="callout" color={c.textSecondary}>
@@ -96,6 +100,7 @@ export default function ImportScreen() {
             <Button title={files.length ? 'Chọn thêm tệp' : 'Chọn tệp'} icon="folder-open-outline" kind={files.length ? 'secondary' : 'primary'} onPress={pick} />
             <Txt variant="caption">Chỉ nhập ebook bạn sở hữu hoặc có quyền sử dụng.</Txt>
           </Card>
+          </View>
         }
         renderItem={({ item }) => (
           <View style={[styles.file, { backgroundColor: c.surface, borderColor: c.border }]}>

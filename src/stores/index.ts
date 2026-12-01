@@ -50,7 +50,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
 export interface JobState {
   bookId: string;
   title: string;
-  stage: 'queued' | 'copying' | 'opening' | 'extracting' | 'rendering' | 'ocr' | 'detecting' | 'done' | 'error' | 'needs_ocr' | 'ocr_review';
+  stage: 'queued' | 'copying' | 'downloading' | 'opening' | 'extracting' | 'rendering' | 'ocr' | 'detecting' | 'done' | 'error' | 'needs_ocr' | 'ocr_review';
   done: number;
   total: number;
   message: string | null;

@@ -79,7 +79,7 @@ const queue: Task[] = [];
 let running = false;
 const cancelled = new Set<string>();
 
-function enqueue(task: Task) {
+export function enqueue(task: Task) {
   queue.push(task);
   void pump();
 }
@@ -105,7 +105,7 @@ export function cancelProcessing(bookId: string) {
   cancelled.add(bookId);
 }
 
-function checkCancelled(bookId: string) {
+export function checkCancelled(bookId: string) {
   if (cancelled.has(bookId)) {
     cancelled.delete(bookId);
     throw new EngineError('Đã huỷ xử lý.', 'cancelled');
@@ -311,7 +311,7 @@ async function processArchive(book: Book) {
 
 export async function processBook(bookId: string): Promise<void> {
   const book = await BooksRepo.get(bookId);
-  if (!book) return;
+  if (!book || book.format === 'web') return;
   jobs().upsert(bookId, { title: book.title, stage: 'extracting', error: null });
   await BooksRepo.update(bookId, { status: 'extracting', error: null });
   await refresh();
@@ -369,6 +369,11 @@ export async function reprocessBook(bookId: string): Promise<void> {
 export async function resumeInterrupted(): Promise<void> {
   const list = await BooksRepo.listInterrupted();
   for (const b of list) {
+    if (b.format === 'web') {
+      // Downloads keep what was saved; the user can continue with "Tải thêm chương".
+      await BooksRepo.update(b.id, b.chapterCount > 0 ? { status: 'ready' } : { status: 'error', error: 'Việc tải truyện bị gián đoạn. Hãy thử lại.' });
+      continue;
+    }
     if (b.status === 'ocr') {
       await BooksRepo.update(b.id, { status: 'needs_ocr', error: 'OCR bị gián đoạn. Hãy chạy lại OCR.' });
       continue;
