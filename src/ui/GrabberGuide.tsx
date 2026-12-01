@@ -21,7 +21,7 @@ const STEPS_SETUP = [
 ];
 const STEPS_USE = [
   'Mở chương truyện trên Safari (ví dụ metruyenchu.co/…/chuong-402).',
-  'Chạm thanh địa chỉ, gõ “Lấy truyện” rồi chọn dấu trang hiện ra (hoặc mở Dấu trang và chạm vào nó).',
+  'Mở danh sách Dấu trang của Safari (biểu tượng quyển sách, hoặc nút ••• → Dấu trang) rồi chạm “Lấy truyện”. Đừng gõ tên vào thanh địa chỉ: Safari sẽ báo “Không thể chạy tập lệnh”.',
   'Chọn khoảng chương → Bắt đầu tải → “Lưu vào Tệp”.',
   'Quay lại Novel Reader → Nhập ebook → Chọn tệp → chọn tệp .novel.json. Truyện đã có thì chương mới được nối tiếp vào.',
 ];
@@ -48,7 +48,7 @@ export function GrabberGuide() {
       <Steps items={STEPS_USE} start={4} accent={c.accent} soft={c.accentSoft} />
       <View style={[styles.note, { backgroundColor: c.surfaceAlt }]}>
         <Txt variant="caption">
-          Nếu bấm dấu trang mà báo “Không tải được công cụ”, trang truyện đang chặn tải thêm mã. Khi đó dùng mã đầy đủ (dài hơn) thay cho mã ở bước 3.
+          Báo “Không thể chạy tập lệnh”: bạn đã mở dấu trang từ thanh địa chỉ — hãy mở từ danh sách Dấu trang. Nếu vẫn báo, kiểm tra Cài đặt → Safari → Nâng cao → JavaScript đang bật.{'\n\n'}Nếu bấm dấu trang mà báo “Không tải được công cụ”, trang truyện đang chặn tải thêm mã. Khi đó dùng mã đầy đủ (dài hơn) thay cho mã ở bước 3.
         </Txt>
         <Button compact kind="ghost" title={copied === 'full' ? 'Đã sao chép mã đầy đủ ✓' : 'Sao chép mã đầy đủ (dự phòng)'} onPress={() => copy('full')} />
       </View>
