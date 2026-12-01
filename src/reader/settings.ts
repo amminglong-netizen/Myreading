@@ -99,7 +99,7 @@ export interface ReaderFont {
 export const FONTS: ReaderFont[] = [
   {
     id: 'serif', label: 'Serif',
-    css: Platform.OS === 'ios' ? `'Iowan Old Style', 'Palatino', Georgia, serif` : `'Noto Serif', serif`,
+    css: `'Iowan Old Style', Palatino, 'Palatino Linotype', Georgia, 'Noto Serif', serif`,
     preview: Platform.OS === 'ios' ? 'Iowan Old Style' : 'serif',
   },
   { id: 'georgia', label: 'Georgia', css: `Georgia, 'Noto Serif', serif`, preview: Platform.OS === 'ios' ? 'Georgia' : 'serif' },
@@ -115,7 +115,7 @@ export const FONTS: ReaderFont[] = [
   },
   {
     id: 'rounded', label: 'Tròn',
-    css: Platform.OS === 'ios' ? `ui-rounded, 'SF Pro Rounded', -apple-system, sans-serif` : `'Google Sans', Roboto, sans-serif`,
+    css: `ui-rounded, 'SF Pro Rounded', 'Google Sans', -apple-system, Roboto, sans-serif`,
     preview: undefined,
   },
   { id: 'mono', label: 'Mono', css: `ui-monospace, Menlo, 'Roboto Mono', monospace`, preview: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },

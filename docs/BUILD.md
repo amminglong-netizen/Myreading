@@ -58,7 +58,19 @@ eas submit -p android   # gửi lên Play Console
 - Build local không cần EAS: `npx expo prebuild -p android && cd android && ./gradlew assembleRelease`
   (cần tự cấu hình keystore ký bản release).
 
-## 5. Phát hành — checklist
+## 5. Bản web (GitHub Pages)
+
+```bash
+npm run build:web        # = expo export -p web với base URL /Myreading/web
+git add web index.html 404.html .nojekyll && git commit -m "Update web build" && git push
+```
+- GitHub Pages phải đang phục vụ nhánh `main`, thư mục gốc (Settings → Pages → Deploy from a branch → `main` / `root`).
+- `index.html` ở gốc chuyển hướng sang `./web/`; `404.html` giúp mở lại trực tiếp các đường dẫn như `/web/reader/<id>`.
+- Đổi tên repo thì build với `PAGES_REPO=<tên-repo> npm run build:web`.
+- Trên web, các thành phần native được thay bằng bản tương đương (đuôi `.web.ts`): SQLite → IndexedDB, file system → IndexedDB,
+  WebView → `<iframe srcdoc>`, Alert → `confirm()`, clipboard → `ClipboardItem` (giữ được thao tác chạm trên Safari).
+
+## 6. Phát hành — checklist
 
 1. Tăng `version` trong `app.json` (EAS tự tăng build number: `autoIncrement`).
 2. `npm run typecheck && npx expo lint && npm test && npm run test:browser`.
@@ -66,5 +78,5 @@ eas submit -p android   # gửi lên Play Console
 4. `eas build --platform all --profile production` → `eas submit`.
 5. Store listing: ứng dụng không thu thập dữ liệu, mọi dữ liệu lưu trên máy (OCR tải mô hình ngôn ngữ từ jsDelivr ở lần đầu).
 
-## 6. Cập nhật OTA (tuỳ chọn)
+## 7. Cập nhật OTA (tuỳ chọn)
 Thay đổi chỉ ở JS có thể phát hành không cần duyệt store qua `eas update` (cần thêm `expo-updates`).

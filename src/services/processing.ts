@@ -65,6 +65,10 @@ function goodMetaTitle(t: string | null): t is string {
   return s.length > 1 && s.length < 200 && !/^(untitled|microsoft word|document\d*|\d+)$/i.test(s) && !/\.(docx?|pdf)$/i.test(s);
 }
 
+function goodMetaAuthor(a: string | null): a is string {
+  return !!a && a.trim().length > 1 && !/^(anonymous|unknown|admin|user|owner|author|\(anonymous\))$/i.test(a.trim());
+}
+
 const jobs = () => useJobs.getState();
 const refresh = () => useLibrary.getState().reload();
 
@@ -227,7 +231,7 @@ async function processPdf(book: Book) {
         pageCount: opened.numPages,
         outline: opened.outline,
         ...(goodMetaTitle(opened.title) && book.title === titleFromFileName(book.fileName) ? { title: opened.title.trim() } : {}),
-        ...(opened.author && !book.author ? { author: opened.author.trim() } : {}),
+        ...(goodMetaAuthor(opened.author) && !book.author ? { author: opened.author.trim() } : {}),
       });
       if (!book.coverPath && opened.numPages > 0) {
         jobs().upsert(book.id, { stage: 'rendering' });
@@ -294,7 +298,7 @@ async function processArchive(book: Book) {
     book.format === 'epub' ? await extractEpub(data) : book.format === 'docx' ? await extractDocx(data) : extractTxt(data, book.fileName);
   await BooksRepo.update(book.id, {
     ...(goodMetaTitle(doc.title) && book.title === titleFromFileName(book.fileName) ? { title: doc.title } : {}),
-    ...(doc.author && !book.author ? { author: doc.author } : {}),
+    ...(goodMetaAuthor(doc.author) && !book.author ? { author: doc.author } : {}),
   });
   jobs().upsert(book.id, { stage: 'detecting', done: 1, total: 1 });
   const result = processParagraphs(doc.paragraphs, { outline: doc.outline });

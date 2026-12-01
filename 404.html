@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Novel Reader</title>
+    <meta name="description" content="Đọc truyện chữ từ PDF, EPUB, TXT, DOCX — offline ngay trên máy." />
+    <meta name="theme-color" content="#F7F4EE" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121211" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Novel Reader" />
+    <link rel="manifest" href="/Myreading/web/manifest.json" />
+    <link rel="apple-touch-icon" href="/Myreading/web/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="/Myreading/web/icon-192.png" />
+    <style id="expo-reset">
+      html, body { height: 100%; margin: 0; background: #F7F4EE; -webkit-text-size-adjust: 100%; }
+      @media (prefers-color-scheme: dark) { html, body { background: #121211; } }
+      body { overflow: hidden; overscroll-behavior: none; }
+      #root { display: flex; height: 100%; flex: 1; }
+    </style>
+  <link rel="icon" href="/Myreading/web/favicon.ico"/></head>
+  <body>
+    <noscript>Cần bật JavaScript để dùng Novel Reader.</noscript>
+    <div id="root"></div>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('/Myreading/web/sw.js', { scope: '/Myreading/web/' }).catch(function () {});
+        });
+      }
+    </script>
+  <script src="/Myreading/web/_expo/static/js/web/__expo-metro-runtime-ed4c1cfa6193d76fc294130e42bd1916.js" defer></script><script src="/Myreading/web/_expo/static/js/web/__common-fdf0ba109b71a500b962d92e1dfcfcdd.js" defer></script><script src="/Myreading/web/_expo/static/js/web/entry-81303d8457a4c9776c8fb7c451dc49ad.js" defer></script>
+</body>
+</html>

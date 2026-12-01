@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Novel Reader</title>
+    <meta name="description" content="Đọc truyện chữ từ PDF, EPUB, TXT, DOCX — offline ngay trên máy." />
+    <meta name="theme-color" content="#F7F4EE" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121211" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Novel Reader" />
+    <link rel="manifest" href="%BASE%/manifest.json" />
+    <link rel="apple-touch-icon" href="%BASE%/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="%BASE%/icon-192.png" />
+    <style id="expo-reset">
+      html, body { height: 100%; margin: 0; background: #F7F4EE; -webkit-text-size-adjust: 100%; }
+      @media (prefers-color-scheme: dark) { html, body { background: #121211; } }
+      body { overflow: hidden; overscroll-behavior: none; }
+      #root { display: flex; height: 100%; flex: 1; }
+    </style>
+  </head>
+  <body>
+    <noscript>Cần bật JavaScript để dùng Novel Reader.</noscript>
+    <div id="root"></div>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('%BASE%/sw.js', { scope: '%BASE%/' }).catch(function () {});
+        });
+      }
+    </script>
+  </body>
+</html>

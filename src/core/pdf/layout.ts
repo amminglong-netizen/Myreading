@@ -47,14 +47,18 @@ export function detectGutter(runs: Run[], pageWidth: number): number | null {
   const total = textRuns.length;
   // Full-width titles may cross the gutter, so allow a few runs there.
   const limit = Math.max(2, total * 0.06);
-  // Look for an (almost) empty band in the middle 30–70% of the page.
-  let best: { start: number; end: number } | null = null;
+  // Candidate gutters: (almost) empty bands in the middle 30–70% of the page (only titles,
+  // headers or page numbers may cross them). The real gutter has text right next to it on
+  // BOTH sides; this keeps a sparse right column (a chapter's last page) from being
+  // mistaken for the gap.
+  let best: { start: number; end: number; score: number } | null = null;
   let i = 30;
   while (i <= 70) {
     if (coverage[i] <= limit) {
       let j = i;
       while (j + 1 <= 70 && coverage[j + 1] <= limit) j++;
-      if (!best || j - i > best.end - best.start) best = { start: i, end: j };
+      const score = Math.min(coverage[i - 1] ?? 0, coverage[j + 1] ?? 0);
+      if (!best || score > best.score || (score === best.score && j - i > best.end - best.start)) best = { start: i, end: j, score };
       i = j + 1;
     } else i++;
   }
@@ -67,11 +71,12 @@ export function detectGutter(runs: Run[], pageWidth: number): number | null {
     if (r.x + r.w <= gutterX) leftLines.add(Math.round(r.y));
     else if (r.x >= gutterX) rightLines.add(Math.round(r.y));
   }
-  if (leftLines.size < 5 || rightLines.size < 5) return null;
-  // Many baselines must be shared (side-by-side text), otherwise it is just an indented block.
+  // The last page of a chapter may have only a few lines in the right column.
+  if (Math.max(leftLines.size, rightLines.size) < 5 || Math.min(leftLines.size, rightLines.size) < 2) return null;
+  // Baselines must be shared (side-by-side text), otherwise it is just an indented block.
   let shared = 0;
   for (const y of leftLines) if (rightLines.has(y)) shared++;
-  if (shared < Math.min(leftLines.size, rightLines.size) * 0.3) return null;
+  if (shared < Math.max(2, Math.min(leftLines.size, rightLines.size) * 0.5)) return null;
   return gutterX;
 }
 
@@ -149,9 +154,12 @@ export function buildPageLines(page: RawPage): TextLine[] {
   }
   const lb = leftRuns.length ? Math.min(...leftRuns.map((r) => r.x)) : 0;
   const rb = rightRuns.length ? Math.max(...rightRuns.map((r) => r.x + r.w)) : page.width;
+  // Real column edges (not the gutter centre), so line-end measurements stay accurate.
+  const leftEnd = leftRuns.length ? Math.max(...leftRuns.map((r) => r.x + r.w)) : gutter;
+  const rightStart = rightRuns.length ? Math.min(...rightRuns.map((r) => r.x)) : gutter;
   const spanLines = groupLines(spanRuns, 0, lb, rb);
-  const leftLines = groupLines(leftRuns, 0, lb, gutter);
-  const rightLines = groupLines(rightRuns, 1, gutter, rb);
+  const leftLines = groupLines(leftRuns, 0, lb, leftEnd);
+  const rightLines = groupLines(rightRuns, 1, rightStart, rb);
 
   // A spanning line (title across both columns) splits the page into bands; inside each band
   // the left column is read before the right column.

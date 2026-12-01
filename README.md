@@ -12,7 +12,17 @@ ghép đoạn bị ngắt, **tự nhận diện chương** → đọc như app t
 - Dấu trang, đánh dấu (highlight) đoạn văn, ghi chú; tiến độ lưu SQLite (WAL), khôi phục đúng vị trí sau khi tắt app.
 - PDF scan: tự phát hiện, OCR tiếng Việt/Anh (Tesseract), **kiểm tra & sửa kết quả trước khi lưu**; trang nhận dạng kém bị loại thay vì tạo nội dung sai.
 
-## Chạy thử nhanh
+## Dùng ngay trên iPhone (bản web)
+
+Mở **https://amminglong-netizen.github.io/Myreading/** bằng Safari → nút Chia sẻ → **Thêm vào MH chính**.
+App chạy toàn màn hình như ứng dụng thật, sách và tiến độ lưu ngay trong máy (IndexedDB), đọc được khi không có mạng.
+
+> Nên mở từ biểu tượng trên màn hình chính: Safari có thể xoá dữ liệu của trang web không được dùng trong 7 ngày,
+> còn ứng dụng đã thêm vào màn hình chính thì không bị.
+
+Bản web dùng chung toàn bộ mã với bản iOS/Android (engine PDF, nhận diện chương, trình đọc). Cập nhật bản web: `npm run build:web` rồi commit thư mục `web/`.
+
+## Chạy bản native (Expo)
 
 Yêu cầu: Node 20+ (khuyến nghị 22), máy có cùng mạng Wi-Fi với điện thoại.
 
@@ -34,6 +44,7 @@ npm run typecheck     # TypeScript
 npx expo lint         # ESLint (expo config + react-hooks)
 npm test              # Jest: 80 test (engine, PDF thật, SQLite, dịch vụ)
 npm run test:browser  # 17 test runtime đọc truyện trong Chrome thật (cần Playwright + Chrome)
+node tests/browser/web-app.e2e.mjs   # 11 test end-to-end bản web (sau npm run build:web)
 npm run fixtures      # tạo lại bộ PDF mẫu (Python + reportlab)
 ```
 
@@ -68,6 +79,9 @@ src/
   stores/              Zustand
   ui/                  design system, bìa sách, mục lục
 scripts/build-runtimes.mjs  đóng gói runtime WebView + pdf.js thành module TS (offline)
+scripts/build-web.mjs       build bản web cho GitHub Pages → web/ (+ index.html, 404.html ở gốc repo)
+web/                   bản web đã build (GitHub Pages phục vụ)
+public/                index.html, manifest, service worker, icon cho bản web
 tests/                 unit, integration (PDF thật + SQLite), browser (Chrome)
 ```
 

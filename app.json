@@ -28,7 +28,13 @@
       "package": "com.novelreader.app"
     },
     "web": {
-      "favicon": "./assets/images/favicon.png"
+      "output": "single",
+      "favicon": "./assets/images/favicon.png",
+      "name": "Novel Reader",
+      "shortName": "Novel Reader",
+      "lang": "vi",
+      "backgroundColor": "#F7F4EE",
+      "display": "standalone"
     },
     "plugins": [
       "expo-router",

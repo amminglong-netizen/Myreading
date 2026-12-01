@@ -58,7 +58,8 @@
     "fixtures": "python3 tests/fixtures/make_pdfs.py",
     "build:ios": "npx eas-cli@latest build -p ios --profile production",
     "build:android": "npx eas-cli@latest build -p android --profile production",
-    "build:apk": "npx eas-cli@latest build -p android --profile preview"
+    "build:apk": "npx eas-cli@latest build -p android --profile preview",
+    "build:web": "node scripts/build-web.mjs"
   },
   "private": true,
   "jest": {
@@ -66,7 +67,15 @@
     "testMatch": [
       "<rootDir>/tests/**/*.test.ts"
     ],
-    "testTimeout": 180000
+    "testTimeout": 180000,
+    "moduleFileExtensions": [
+      "ts",
+      "tsx",
+      "js",
+      "jsx",
+      "json",
+      "node"
+    ]
   },
   "description": "Novel Reader — ứng dụng đọc truyện chữ từ PDF/EPUB/TXT/DOCX cho iOS và Android"
 }

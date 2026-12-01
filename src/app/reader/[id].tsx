@@ -10,7 +10,7 @@ import { StatusBar } from 'expo-status-bar';
 import { WebView, type WebViewHandle, type WebViewMessageEvent } from '@/ui/WebViewCompat';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import * as Clipboard from 'expo-clipboard';
+import { copyText } from '@/ui/clipboard';
 import * as Haptics from 'expo-haptics';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { BookmarksRepo, BooksRepo, ChaptersRepo, ProgressRepo } from '@/storage/repositories';
@@ -456,12 +456,16 @@ export default function ReaderScreen() {
     showToast('Đã thêm dấu trang');
   };
 
-  const copySelection = async () => {
-    const sel = await requestSelection();
-    if (!sel?.text) return;
-    await Clipboard.setStringAsync(sel.text);
-    send({ type: 'clearSelection' });
-    showToast(`Đã sao chép ${sel.text.length.toLocaleString('vi-VN')} ký tự`);
+  // Copy actions start the clipboard write synchronously inside the tap (required by Safari).
+  const copySelection = () => {
+    const text = requestSelection().then((sel) => (sel?.text ? String(sel.text) : ''));
+    copyText(text)
+      .then((t) => {
+        if (!t) return;
+        send({ type: 'clearSelection' });
+        showToast(`Đã sao chép ${t.length.toLocaleString('vi-VN')} ký tự`);
+      })
+      .catch((e) => showToast(e instanceof Error ? e.message : 'Không sao chép được'));
   };
 
   const highlightSelection = async () => {
@@ -480,36 +484,41 @@ export default function ReaderScreen() {
     showToast('Đã đánh dấu');
   };
 
-  const copyChapter = async () => {
+  const copyChapter = () => {
     setSheet(null);
-    const ch = await getChapter(pos.idx);
-    if (!ch) return;
-    const text = chapterText(ch);
-    await Clipboard.setStringAsync(text);
-    showToast(`Đã sao chép chương (${text.length.toLocaleString('vi-VN')} ký tự)`);
+    const text = getChapter(pos.idx).then((ch) => (ch ? chapterText(ch) : ''));
+    copyText(text)
+      .then((t) => showToast(`Đã sao chép chương (${t.length.toLocaleString('vi-VN')} ký tự)`))
+      .catch((e) => showToast(e instanceof Error ? e.message : 'Không sao chép được'));
   };
 
-  const copyChapters = async (count: number) => {
+  const copyChapters = (count: number) => {
     setSheet(null);
     const list = metasRef.current;
-    const parts: string[] = [];
-    let size = 0;
     let copied = 0;
-    for (let i = pos.idx; i < Math.min(list.length, pos.idx + count); i++) {
-      if (size + list[i].charCount > COPY_LIMIT_CHARS && copied > 0) break;
-      const ch = await ChaptersRepo.getByIndex(bookId, i);
-      if (!ch) break;
-      const t = chapterText(ch);
-      parts.push(t);
-      size += t.length;
-      copied++;
-    }
-    await Clipboard.setStringAsync(parts.join('\n\n\n'));
-    showToast(
-      copied < count && pos.idx + copied < list.length
-        ? `Đã sao chép ${copied} chương (giới hạn ${COPY_LIMIT_CHARS.toLocaleString('vi-VN')} ký tự)`
-        : `Đã sao chép ${copied} chương`,
-    );
+    const text = (async () => {
+      const parts: string[] = [];
+      let size = 0;
+      for (let i = pos.idx; i < Math.min(list.length, pos.idx + count); i++) {
+        if (size + list[i].charCount > COPY_LIMIT_CHARS && copied > 0) break;
+        const ch = await ChaptersRepo.getByIndex(bookId, i);
+        if (!ch) break;
+        const t = chapterText(ch);
+        parts.push(t);
+        size += t.length;
+        copied++;
+      }
+      return parts.join('\n\n\n');
+    })();
+    copyText(text)
+      .then(() =>
+        showToast(
+          copied < count && pos.idx + copied < list.length
+            ? `Đã sao chép ${copied} chương (giới hạn ${COPY_LIMIT_CHARS.toLocaleString('vi-VN')} ký tự)`
+            : `Đã sao chép ${copied} chương`,
+        ),
+      )
+      .catch((e) => showToast(e instanceof Error ? e.message : 'Không sao chép được'));
   };
 
   const removeHighlight = async (b: Bookmark) => {
@@ -718,10 +727,11 @@ export default function ReaderScreen() {
                 kind="secondary"
                 title="Sao chép"
                 icon="copy-outline"
-                onPress={async () => {
-                  await Clipboard.setStringAsync(markTarget.excerpt);
+                onPress={() => {
+                  copyText(markTarget.excerpt)
+                    .then(() => showToast('Đã sao chép'))
+                    .catch(() => undefined);
                   setSheet(null);
-                  showToast('Đã sao chép');
                 }}
               />
               <Button compact kind="danger" title="Xoá đánh dấu" icon="trash-outline" onPress={() => removeHighlight(markTarget)} />

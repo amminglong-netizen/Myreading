@@ -1,8 +1,9 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Alert } from '@/ui/alert';
+import { copyText } from '@/ui/clipboard';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import * as Clipboard from 'expo-clipboard';
 import { BookmarksRepo, ChaptersRepo } from '@/storage/repositories';
 import type { Bookmark, ChapterMeta } from '@/storage/models';
 import { Button, EmptyState, IconButton, Segmented, Sheet, Txt } from '@/ui/components';
@@ -81,7 +82,7 @@ export default function BookmarksScreen() {
                   {ch?.title ?? 'Chương đã thay đổi'} · {item.percent !== null ? formatPercent(item.percent) : ''}
                 </Txt>
                 <IconButton name="create-outline" label="Ghi chú" size={18} color={c.textSecondary} onPress={() => { setNote(item.note ?? ''); setEditing(item); }} />
-                <IconButton name="copy-outline" label="Sao chép" size={18} color={c.textSecondary} onPress={() => Clipboard.setStringAsync(item.excerpt)} />
+                <IconButton name="copy-outline" label="Sao chép" size={18} color={c.textSecondary} onPress={() => { copyText(item.excerpt).catch(() => undefined); }} />
                 <IconButton name="trash-outline" label="Xoá" size={18} color={c.danger} onPress={() => remove(item)} />
               </View>
               <Txt variant="callout" numberOfLines={4} style={item.kind === 'highlight' ? { backgroundColor: c.accentSoft, borderRadius: 4 } : undefined}>

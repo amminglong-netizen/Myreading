@@ -31,6 +31,8 @@ function assertIntegrity(chapters: DetectedChapter[], exp: { chapters: { title: 
     // each marker starts its own paragraph (paragraph breaks preserved)
     const withMarker = body[i].paragraphs.filter((p) => /\(c\d+p\d+\)/.test(p));
     expect(withMarker.length).toBe(e.markers.length);
+    // and no paragraph was split into fragments (every fixture paragraph carries a marker)
+    expect(body[i].paragraphs.length).toBe(e.markers.length);
   });
 }
 

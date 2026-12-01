@@ -213,10 +213,17 @@ function endedEarly(prev: TextLine, next: TextLine, st: Stats): boolean {
   if (prev.xEnd === undefined || prev.x === undefined || prev.blockRight === undefined) return false;
   const remaining = prev.blockRight - prev.xEnd;
   const fs = prev.fontSize ?? st.fontSize;
-  const avgChar = Math.max(fs * 0.3, (prev.xEnd - prev.x) / Math.max(1, prev.text.length));
+  const spaceW = fs * 0.28;
+  // Average glyph width measured on letters only (spaces are narrow and would bias it down).
+  const spaces = (prev.text.match(/\s/g) ?? []).length;
+  const letters = Math.max(1, prev.text.length - spaces);
+  const letterW = Math.max(fs * 0.35, (prev.xEnd - prev.x - spaces * spaceW) / letters);
   const firstWord = CJK.test(next.text.charAt(0)) ? next.text.charAt(0) : next.text.trimStart().split(/\s+/)[0] ?? '';
-  const needed = (firstWord.length + 1) * avgChar;
-  return remaining > needed * 1.05 + fs * 0.25;
+  const wide = (firstWord.match(/[…—–mwMW]/g) ?? []).length; // glyphs wider than average
+  const needed = (firstWord.length + wide * 0.6) * letterW + spaceW;
+  // Conservative margin: a wrap is only treated as a paragraph end when the next word
+  // clearly would have fitted. Indentation / spacing catch the remaining paragraph ends.
+  return remaining > needed * 1.2 + fs * 0.4;
 }
 
 function isIndented(l: TextLine, st: Stats): boolean {

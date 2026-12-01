@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, FlatList, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { FlatList, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Alert } from '@/ui/alert';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BooksRepo, RawPagesRepo } from '@/storage/repositories';

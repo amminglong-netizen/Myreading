@@ -39,10 +39,13 @@
 
 **Dấu trang & tiến độ**: dấu trang, highlight, ghi chú, sao chép trích đoạn, nhảy tới vị trí; lưu chương/đoạn/ký tự/trang/offset cuộn/%/thời điểm; ghi SQLite WAL, lưu ngay khi app vào nền.
 
+**Bản web (GitHub Pages)**: cùng mã nguồn, chạy trong Safari/Chrome, thêm vào màn hình chính như app (manifest + service worker để mở offline), dữ liệu lưu IndexedDB.
+
 ## Chưa hoàn thiện / giới hạn
 
 | Hạng mục | Tình trạng |
 | --- | --- |
+| Bản web trên Safari | Dữ liệu nằm trong trình duyệt: xoá dữ liệu Safari là mất thư viện; nên thêm vào màn hình chính. Đã test trên Chrome (Blink), chưa test trên Safari thật. |
 | Chạy thử trên thiết bị thật | Chưa thực hiện trong môi trường build (không có Xcode/Android SDK). Code đã typecheck, lint, bundle Hermes cho iOS + Android và chạy toàn bộ test engine. |
 | OCR offline hoàn toàn | Lần đầu cần Internet để tải tesseract.js + dữ liệu `vie`/`eng` (~10–20 MB) từ jsDelivr; sau đó dùng bộ đệm của WebView. Chưa đóng gói sẵn mô hình vào app. |
 | OCR thật end-to-end | Chưa chạy được trong môi trường test (không có canvas/WebView); cần thử trên máy. |

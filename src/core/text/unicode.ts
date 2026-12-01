@@ -56,7 +56,7 @@ export function endsSentence(s: string): boolean {
 }
 
 /** Lines starting with dialogue markers always begin a new paragraph. */
-const DIALOGUE_START = /^[-–—―•·*“"«「『【(（\[]/;
+const DIALOGUE_START = /^[-–—―•·*“"«「『【]/;
 export function startsDialogue(s: string): boolean {
   return DIALOGUE_START.test(s.trimStart());
 }
