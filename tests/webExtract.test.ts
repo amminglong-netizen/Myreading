@@ -1,4 +1,5 @@
 import { chapterUrl, extractChapter, innerHtmlAt, normalizeUrl, parseChapterUrl, titleFromSlug } from '../src/core/web/extract';
+import { buildPackage, newChapters, packageFileName, parsePackage } from '../src/core/web/package';
 
 const para = (i: number) => `Đây là đoạn văn số ${i}, Phương Bình cùng Diêu Tuấn tụ hợp ở phía Đông khu căn cứ.`;
 
@@ -59,5 +60,38 @@ describe('chapter extraction', () => {
   it('balances tags when extracting inner HTML', () => {
     const html = '<div a><div>x</div><div><div>y</div></div></div><div>z</div>';
     expect(innerHtmlAt(html, 0)).toBe('<div>x</div><div><div>y</div></div>');
+  });
+});
+
+describe('novel package (.novel.json from the Safari bookmarklet)', () => {
+  const base = {
+    title: 'Thần Bí Khôi Phục',
+    author: null,
+    source: 'https://metruyenchu.co/truyen/than-bi/chuong-{n}',
+    host: 'metruyenchu.co',
+    chapters: [
+      { n: 12, title: 'Chương 12', paragraphs: ['b'] },
+      { n: 11, title: ' ', paragraphs: [' a ', ''] },
+      { n: 13, title: 'Chương 13', paragraphs: ['  '] },
+    ],
+  };
+  it('round-trips, sorts chapters, trims text and drops empty chapters', () => {
+    const pkg = parsePackage(JSON.stringify(buildPackage(base)));
+    expect(pkg.chapters).toEqual([
+      { n: 11, title: 'Chương 11', paragraphs: ['a'] },
+      { n: 12, title: 'Chương 12', paragraphs: ['b'] },
+    ]);
+    expect(packageFileName(pkg, 'than-bi')).toBe('than-bi-c11-12.novel.json');
+  });
+  it('rejects files that are not packages', () => {
+    expect(() => parsePackage('{oops')).toThrow(/JSON lỗi/);
+    expect(() => parsePackage('{"a":1}')).toThrow(/không phải gói truyện/);
+    expect(() => parsePackage(JSON.stringify({ ...buildPackage(base), source: 'x' }))).toThrow(/link nguồn/);
+    expect(() => parsePackage(JSON.stringify(buildPackage({ ...base, chapters: [] })))).toThrow(/có nội dung/);
+  });
+  it('keeps only chapters after the last saved one', () => {
+    const pkg = parsePackage(JSON.stringify(buildPackage(base)));
+    expect(newChapters(pkg, 11).map((c) => c.n)).toEqual([12]);
+    expect(newChapters(pkg, null).map((c) => c.n)).toEqual([11, 12]);
   });
 });

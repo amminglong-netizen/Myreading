@@ -39,6 +39,8 @@
 
 **Dấu trang & tiến độ**: dấu trang, highlight, ghi chú, sao chép trích đoạn, nhảy tới vị trí; lưu chương/đoạn/ký tự/trang/offset cuộn/%/thời điểm; ghi SQLite WAL, lưu ngay khi app vào nền.
 
+**Dấu trang Safari “Lấy truyện”** (cách chính trên iPhone): công cụ chạy ngay trên trang truyện nên tải chương bằng chính Safari của bạn (không proxy, giữ đăng nhập/cookie của trang); 3 chương/lượt, thử lại khi lỗi, tự dừng khi hết chương; trang hiển thị chữ bằng JavaScript thì đọc qua trang ẩn; kết quả là tệp `.novel.json` (Chia sẻ → Lưu vào Tệp, hoặc Tải xuống) → Nhập ebook → Chọn tệp. Gói cùng truyện nhập sau chỉ nối thêm chương mới. Hai mã: mã ngắn (tự cập nhật, tải `grabber.js` từ trang app) và mã đầy đủ (dự phòng khi trang chặn script ngoài).
+
 **Nhập từ link**: dán link chương (mẫu …/chuong-N), xem trước tên truyện + nội dung, chọn “từ chương … đến …”, tải tuần tự (4 chương/lượt), tự dừng ở chương cuối, đọc được ngay khi lô đầu xong, “Tải thêm chương mới”/“Tải tiếp” khi lỗi mạng. Trích nội dung tự động (khung nội dung phổ biến hoặc đoạn văn dài nhất), bỏ chữ giao diện (Mục lục, Chương trước/sau…).
 
 **Biên tập bằng AI**: khoá Claude API lưu trên máy; Haiku 5.5 (mặc định, rẻ) hoặc Sonnet 5.5; đánh số đoạn để bản biên tập khớp từng đoạn với bản gốc (thiếu >30% đoạn thì không lưu); bảng tên riêng; biên tập 1/5/20 chương, bỏ qua chương đã làm, dừng giữa chừng; bật/tắt hiển thị; theo dõi token và chi phí; bản biên tập tự huỷ khi chương bị sửa nội dung.
@@ -49,7 +51,8 @@
 
 | Hạng mục | Tình trạng |
 | --- | --- |
-| Proxy công cộng | Chưa thử được với trang thật từ môi trường build (bị chặn mạng); proxy miễn phí có thể chậm/hỏng/bị trang truyện chặn. Có ô nhập proxy riêng. |
+| Proxy công cộng | Không ổn định (đã xác nhận khi dùng thật) — giữ lại làm cách phụ; nên dùng dấu trang “Lấy truyện”. |
+| Dấu trang “Lấy truyện” | Đã test trên trang giả lập trong Chrome, chưa test trên Safari thật với metruyenchu.co (môi trường build không truy cập được trang). Nếu trang bật chống bot mạnh hoặc chương cần đăng nhập/VIP thì có thể không lấy được. Trên Safari, nút “Lưu vào Tệp” dùng bảng Chia sẻ của iOS. |
 | Trích nội dung web | Dựa trên heuristic chung, chưa kiểm tra trên HTML thật của metruyenchu.co; chương VIP / cần đăng nhập / chữ hiển thị bằng mã thì không lấy được (báo lỗi rõ). |
 | Biên tập AI | Cần Internet và khoá API có số dư; chất lượng phụ thuộc model; chưa thử với API thật (đã test bằng API giả lập). Highlight chỉ hiện trên bản gốc. |
 | Bản web trên Safari | Dữ liệu nằm trong trình duyệt: xoá dữ liệu Safari là mất thư viện; nên thêm vào màn hình chính. Đã test trên Chrome (Blink), chưa test trên Safari thật. |

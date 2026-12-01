@@ -120,3 +120,41 @@ it('keeps AI-edited chapters only while the original text is unchanged', async (
   expect(await repos.PolishedRepo.get(metas[2].id)).toBeNull();
   expect(await repos.PolishedRepo.get(ch0.id)).not.toBeNull();
 });
+
+describe('.novel.json packages from the Safari bookmarklet', () => {
+  const { writeFileSync } = require('node:fs');
+  const pkgFile = (name: string, from: number, to: number) => {
+    const { buildPackage } = require('../src/core/web/package');
+    const pkg = buildPackage({
+      title: 'Ma Vật Tế Đàn',
+      author: null,
+      source: 'https://metruyenchu.co/truyen/ma-vat-te-dan/chuong-{n}',
+      host: 'metruyenchu.co',
+      chapters: Array.from({ length: to - from + 1 }, (_, i) => ({ n: from + i, title: `Chương ${from + i}: Tên`, paragraphs: [`Nội dung chương ${from + i}.`] })),
+    });
+    const path = join(tmp, name);
+    writeFileSync(path, JSON.stringify(pkg));
+    return { uri: 'file://' + path, name, size: null, format: 'web' as const };
+  };
+
+  it('creates a book from a package, then appends only new chapters from the next one', async () => {
+    const svc = require('../src/services/processing');
+    const r1 = await svc.importFiles([pkgFile('a.novel.json', 63, 70)]);
+    expect(r1.packages[0]).toMatchObject({ added: 8, appended: false, firstAdded: 63, lastAdded: 70 });
+    const id = r1.packages[0].bookId;
+    const r2 = await svc.importFiles([pkgFile('b.novel.json', 68, 75)]);
+    expect(r2.packages[0]).toMatchObject({ bookId: id, added: 5, appended: true, firstAdded: 71, lastAdded: 75 });
+    const metas = await repos.ChaptersRepo.listMeta(id);
+    expect(metas.map((m) => m.number)).toEqual([63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
+    const r3 = await svc.importFiles([pkgFile('c.novel.json', 70, 72)]);
+    expect(r3.packages[0].added).toBe(0);
+  });
+
+  it('rejects JSON that is not a package', async () => {
+    const svc = require('../src/services/processing');
+    const path = join(tmp, 'x.json');
+    writeFileSync(path, '{"hello": 1}');
+    const r = await svc.importFiles([{ uri: 'file://' + path, name: 'x.json', size: null, format: 'web' }]);
+    expect(r.rejected[0].reason).toMatch(/gói truyện/);
+  });
+});

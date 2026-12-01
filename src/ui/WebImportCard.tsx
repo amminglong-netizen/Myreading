@@ -1,6 +1,6 @@
 /** "Nhập từ link truyện": paste a chapter link, preview it, choose a range, download. */
 import React, { useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { Platform, StyleSheet, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { DEFAULT_PROXIES, getNetSettings, previewLink, setNetSettings, startWebImport, type WebPreview } from '../services/webImport';
 import { Button, Card, Txt } from './components';
@@ -69,9 +69,11 @@ export function WebImportCard() {
 
   return (
     <Card style={{ gap: space.md, marginBottom: space.sm }}>
-      <Txt variant="title">Nhập từ link truyện</Txt>
+      <Txt variant="title">{Platform.OS === 'web' ? 'Hoặc: tải trực tiếp từ link' : 'Nhập từ link truyện'}</Txt>
       <Txt variant="callout" color={c.textSecondary}>
-        Dán link một chương (ví dụ …/truyen/ten-truyen/chuong-402). App tải các chương về máy để đọc offline và sao chép.
+        {Platform.OS === 'web'
+          ? 'Dán link một chương. Trên trình duyệt, cách này phải đi qua proxy nên có thể không chạy với mọi trang.'
+          : 'Dán link một chương (ví dụ …/truyen/ten-truyen/chuong-402). App tải các chương về máy để đọc offline và sao chép.'}
       </Txt>
       <TextInput
         value={link}

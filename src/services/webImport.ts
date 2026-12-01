@@ -6,11 +6,11 @@
  */
 import { Platform } from 'react-native';
 import { chapterUrl, extractChapter, parseChapterUrl, titleFromSlug, type ExtractedChapter } from '../core/web/extract';
-import { parseHeading } from '../core/chapters/patterns';
 import { newId } from '../storage/db';
 import { BooksRepo, ChaptersRepo, SettingsRepo, type ChapterInput } from '../storage/repositories';
 import { useJobs, useLibrary } from '../stores';
 import { checkCancelled, enqueue } from './processing';
+import { lastSourceNumber, toInput } from './webBooks';
 
 export const DEFAULT_PROXIES = [
   'https://corsproxy.io/?url={url}',
@@ -147,21 +147,6 @@ export async function previewLink(link: string): Promise<WebPreview> {
 const WINDOW = 4;
 const PAUSE_MS = 250;
 
-function toInput(n: number, c: ExtractedChapter): ChapterInput {
-  const title = c.title ?? `Chương ${n}`;
-  const h = parseHeading(title);
-  return {
-    number: h?.kind === 'chapter' ? h.number : n,
-    title,
-    name: h?.name ?? null,
-    volume: h?.volume ?? null,
-    paragraphs: c.paragraphs,
-    // For web books the source chapter number is kept here (used to continue downloading).
-    startPage: n,
-    origin: 'web',
-  };
-}
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function fetchChapter(template: string, n: number): Promise<ExtractedChapter> {
@@ -263,13 +248,6 @@ export async function startWebImport(opts: StartWebImport): Promise<string> {
   return id;
 }
 
-/** Number of the last downloaded source chapter (to continue after it). */
-export async function lastSourceNumber(bookId: string): Promise<number | null> {
-  const metas = await ChaptersRepo.listMeta(bookId);
-  const last = metas[metas.length - 1];
-  return last ? (last.startPage ?? last.number ?? null) : null;
-}
-
 /** Downloads the next `count` chapters after the last saved one. */
 export async function downloadMore(bookId: string, count: number): Promise<void> {
   const book = await BooksRepo.get(bookId);
@@ -279,3 +257,6 @@ export async function downloadMore(bookId: string, count: number): Promise<void>
   useJobs.getState().upsert(bookId, { title: book.title, stage: 'queued', done: 0, total: count, error: null });
   enqueue(() => download(bookId, book.sourceUrl!, from, from + count - 1));
 }
+
+
+export { lastSourceNumber } from './webBooks';

@@ -72,6 +72,9 @@ flowchart LR
 | **Reading Progress** | `ProgressRepo`, reader | Lưu sau 0,5 s khi dừng lật/cuộn và ngay khi app vào nền; % theo ký tự toàn sách |
 | **Settings** | `reader/settings.ts`, `useSettings` | Lưu SQLite, áp dụng trực tiếp không tải lại trang |
 | **Storage Layer** | `storage/db.ts`, `repositories.ts`, `files.ts` | Migration theo `user_version`, mọi SQL tập trung một chỗ; file sách được sao chép vào thư mục app (đường dẫn tương đối) |
+| **Web Import** | `core/web/extract.ts`, `services/webImport.ts`, `services/webBooks.ts` | Phân tích link chương (mẫu `{n}`), trích nội dung chương từ HTML, tải qua proxy (cách phụ), lưu sách định dạng `web` (số chương nguồn lưu ở `start_page`) và nối chương mới |
+| **Lấy truyện (dấu trang Safari)** | `grabber/grabber.ts` → `public/grabber.js`, `core/web/package.ts`, `core/web/bookmarklet.ts`, `ui/GrabberGuide.tsx` | Chạy ngay trên trang truyện (cùng origin, không proxy): tải chương bằng `fetch` có cookie, trang chữ-bằng-JS thì đọc qua iframe ẩn; xuất gói `.novel.json` (`type: novel-reader-web`, mẫu link nguồn, danh sách chương). App nhập gói qua bộ chọn tệp: tạo sách mới hoặc nối các chương sau chương nguồn cuối cùng. Cần tệp trung gian vì bản PWA ở màn hình chính có bộ nhớ riêng, tách khỏi Safari |
+| **Biên tập AI** | `services/ai.ts`, `reader/AiPanel.tsx`, `PolishedRepo` | Gọi Claude API trực tiếp bằng khoá của người dùng, đoạn đánh số `[n]` để khớp bản gốc, bảng tên riêng theo truyện |
 
 ## Luồng nhập PDF
 

@@ -93,3 +93,8 @@ export function deleteBookFiles(filePath: string | null, coverPath: string | nul
     del(p).catch(() => undefined);
   }
 }
+
+/** Reads a picked (not yet imported) text file. */
+export async function readPickedText(uri: string): Promise<string> {
+  return (await fetch(uri)).text();
+}

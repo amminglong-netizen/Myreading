@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Linking, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { Alert } from '@/ui/alert';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -294,8 +294,25 @@ export default function BookDetailScreen() {
       <Sheet visible={more !== null} onClose={() => setMore(null)} title="Tải thêm chương">
         <View style={{ paddingHorizontal: space.lg, gap: space.md }}>
           <Txt variant="callout" color={c.textSecondary}>
-            Chương cuối đã tải: {more ?? '—'}. App tải tiếp từ chương {(more ?? 0) + 1} và tự dừng khi hết chương.
+            Chương cuối đã có: {more ?? '—'}.
           </Txt>
+          {Platform.OS === 'web' && book.sourceUrl ? (
+            <>
+              <Txt variant="callout">
+                Mở chương {(more ?? 0) + 1} trên Safari, bấm dấu trang “Lấy truyện”, lưu tệp rồi nhập vào app — chương mới sẽ được nối tiếp vào truyện này.
+              </Txt>
+              <Button
+                title={`Mở chương ${(more ?? 0) + 1} trên Safari`}
+                icon="open-outline"
+                onPress={() => Linking.openURL(book.sourceUrl!.replace('{n}', String((more ?? 0) + 1))).catch(() => undefined)}
+              />
+              <Txt variant="caption">Hoặc thử tải trực tiếp (qua proxy, có thể không chạy):</Txt>
+            </>
+          ) : (
+            <Txt variant="callout" color={c.textSecondary}>
+              App tải tiếp từ chương {(more ?? 0) + 1} và tự dừng khi hết chương.
+            </Txt>
+          )}
           {[20, 50, 100, 300].map((n) => (
             <Button
               key={n}

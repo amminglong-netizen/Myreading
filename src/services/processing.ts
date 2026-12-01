@@ -14,7 +14,9 @@ import type { DetectionResult, DetectionWarning, PageText, SourceFormat } from '
 import { withPdfEngine } from '../engines/webview/EngineHost';
 import { EngineError } from '../engines/pdf/PdfEngineClient';
 import { newId } from '../storage/db';
-import { byteSource, deleteBookFiles, extensionOf, fileHash, readBytes, saveCover, storeBookFile } from '../storage/files';
+import { byteSource, deleteBookFiles, extensionOf, fileHash, readBytes, readPickedText, saveCover, storeBookFile } from '../storage/files';
+import { parsePackage } from '../core/web/package';
+import { importWebPackage } from './webBooks';
 import { BookmarksRepo, BooksRepo, ChaptersRepo, ProgressRepo, RawPagesRepo } from '../storage/repositories';
 import type { Book } from '../storage/models';
 import { useJobs, useLibrary } from '../stores';
@@ -22,13 +24,14 @@ import { useJobs, useLibrary } from '../stores';
 const BATCH = 20;
 export const OCR_MIN_CONFIDENCE = 30;
 
-const FORMAT_BY_EXT: Record<string, SourceFormat> = { pdf: 'pdf', epub: 'epub', txt: 'txt', docx: 'docx' };
+const FORMAT_BY_EXT: Record<string, SourceFormat> = { pdf: 'pdf', epub: 'epub', txt: 'txt', docx: 'docx', json: 'web' };
 
 export const PICKER_TYPES = [
   'application/pdf',
   'application/epub+zip',
   'text/plain',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/json',
   // Some Android file providers report generic types; we validate the extension ourselves.
   'application/octet-stream',
 ];
@@ -116,14 +119,25 @@ export function checkCancelled(bookId: string) {
 
 export interface ImportOutcome {
   imported: string[];
+  /** .novel.json packages from the "Lấy truyện" bookmarklet. */
+  packages: { bookId: string; title: string; added: number; appended: boolean; firstAdded: number | null; lastAdded: number | null }[];
   duplicates: { file: PickedFile; existing: Book }[];
   rejected: { file: PickedFile; reason: string }[];
 }
 
 /** Copies picked files into app storage and queues processing. Duplicates are reported, not imported. */
 export async function importFiles(files: PickedFile[], opts: { allowDuplicates?: boolean } = {}): Promise<ImportOutcome> {
-  const out: ImportOutcome = { imported: [], duplicates: [], rejected: [] };
+  const out: ImportOutcome = { imported: [], packages: [], duplicates: [], rejected: [] };
   for (const file of files) {
+    if (file.format === 'web') {
+      try {
+        const pkg = parsePackage(await readPickedText(file.uri));
+        out.packages.push(await importWebPackage(pkg));
+      } catch (e) {
+        out.rejected.push({ file, reason: e instanceof Error ? e.message : String(e) });
+      }
+      continue;
+    }
     if (!file.format) {
       out.rejected.push({ file, reason: 'Định dạng chưa hỗ trợ (chỉ PDF, EPUB, TXT, DOCX).' });
       continue;

@@ -1,20 +1,22 @@
 import React, { useState } from 'react';
-import { FlatList, StyleSheet, View } from 'react-native';
+import { FlatList, Platform, StyleSheet, View } from 'react-native';
 import { Alert } from '@/ui/alert';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { importFiles, pickFiles, type PickedFile } from '@/services/processing';
+import { importFiles, pickFiles, type ImportOutcome, type PickedFile } from '@/services/processing';
 import { Badge, Button, Card, IconButton, Txt } from '@/ui/components';
 import { formatBytes } from '@/ui/format';
 import { space, useAppColors } from '@/ui/theme';
 import { WebImportCard } from '@/ui/WebImportCard';
+import { GrabberGuide } from '@/ui/GrabberGuide';
 
 const FORMAT_ICON: Record<string, React.ComponentProps<typeof Ionicons>['name']> = {
   pdf: 'document-text-outline',
   epub: 'book-outline',
   txt: 'reader-outline',
   docx: 'document-outline',
+  web: 'globe-outline',
 };
 
 export default function ImportScreen() {
@@ -48,7 +50,7 @@ export default function ImportScreen() {
           res.duplicates.map((d) => `• ${d.file.name} (đã có: “${d.existing.title}”)`).join('\n') +
             '\n\nBạn muốn nhập thêm một bản nữa?',
           [
-            { text: 'Bỏ qua', style: 'cancel', onPress: () => finish(res.imported.length, problems) },
+            { text: 'Bỏ qua', style: 'cancel', onPress: () => finish(res.imported.length, problems, res.packages) },
             {
               text: 'Vẫn nhập',
               onPress: async () => {
@@ -56,22 +58,31 @@ export default function ImportScreen() {
                   res.duplicates.map((d) => d.file),
                   { allowDuplicates: true },
                 );
-                finish(res.imported.length + again.imported.length, problems);
+                finish(res.imported.length + again.imported.length, problems, res.packages);
               },
             },
           ],
         );
         return;
       }
-      finish(res.imported.length, problems);
+      finish(res.imported.length, problems, res.packages);
     } finally {
       setBusy(false);
     }
   };
 
-  const finish = (count: number, problems: string[]) => {
+  const finish = (count: number, problems: string[], packages: ImportOutcome['packages'] = []) => {
     if (problems.length) Alert.alert('Một số tệp không nhập được', problems.join('\n'));
+    if (packages.length) {
+      const lines = packages.map((p) =>
+        p.added
+          ? `• ${p.title}: ${p.appended ? 'nối thêm' : 'thêm'} ${p.added} chương (${p.firstAdded}–${p.lastAdded})`
+          : `• ${p.title}: các chương trong tệp đã có sẵn`,
+      );
+      Alert.alert('Đã nhập gói truyện', lines.join('\n'));
+    }
     if (count > 0) router.replace('/processing');
+    else if (packages.length) router.dismissTo('/');
   };
 
   const supported = files.filter((f) => f.format);
@@ -85,6 +96,7 @@ export default function ImportScreen() {
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View style={{ gap: space.md }}>
+          {Platform.OS === 'web' ? <GrabberGuide /> : null}
           <WebImportCard />
           <Card style={{ gap: space.md, marginBottom: space.sm }}>
             <Txt variant="title">Thêm sách từ thiết bị</Txt>
@@ -96,6 +108,7 @@ export default function ImportScreen() {
               <Badge text="EPUB" />
               <Badge text="TXT" />
               <Badge text="DOCX" />
+              <Badge text=".novel.json" />
             </View>
             <Button title={files.length ? 'Chọn thêm tệp' : 'Chọn tệp'} icon="folder-open-outline" kind={files.length ? 'secondary' : 'primary'} onPress={pick} />
             <Txt variant="caption">Chỉ nhập ebook bạn sở hữu hoặc có quyền sử dụng.</Txt>

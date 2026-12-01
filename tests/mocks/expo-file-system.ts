@@ -63,6 +63,9 @@ export class File {
   write(content: string | Uint8Array) {
     fs.writeFileSync(this.path, content);
   }
+  async text() {
+    return fs.readFileSync(this.path, 'utf8');
+  }
   async bytes() {
     return new Uint8Array(fs.readFileSync(this.path));
   }
