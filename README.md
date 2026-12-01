@@ -44,7 +44,7 @@ npm run typecheck     # TypeScript
 npx expo lint         # ESLint (expo config + react-hooks)
 npm test              # Jest: 80 test (engine, PDF thật, SQLite, dịch vụ)
 npm run test:browser  # 17 test runtime đọc truyện trong Chrome thật (cần Playwright + Chrome)
-node tests/browser/web-app.e2e.mjs   # 13 test end-to-end bản web (sau npm run build:web)
+node tests/browser/web-app.e2e.mjs   # 14 test end-to-end bản web (sau npm run build:web)
 npm run fixtures      # tạo lại bộ PDF mẫu (Python + reportlab)
 ```
 

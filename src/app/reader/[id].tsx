@@ -4,7 +4,7 @@
  * data loading, chapter navigation, progress persistence, bookmarks and the chrome UI.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { WebView, type WebViewHandle, type WebViewMessageEvent } from '@/ui/WebViewCompat';
@@ -19,6 +19,7 @@ import { useLibrary, useSettings } from '@/stores';
 import { READER_HTML } from '@/reader/readerHtml';
 import { runtimeSettings, THEMES } from '@/reader/settings';
 import { ReadingSettingsPanel } from '@/reader/ReadingSettingsPanel';
+import { COPY_LIMIT_CHARS, displayNumber, planRange, rangeLabel, resolveChapter } from '@/reader/copyRange';
 import { TocList } from '@/ui/TocList';
 import { Button, EmptyState, IconButton, ProgressBar, Sheet } from '@/ui/components';
 import { formatPercent } from '@/ui/format';
@@ -42,8 +43,6 @@ interface PositionMsg {
 }
 
 type SheetKind = 'settings' | 'toc' | 'more' | 'copy' | 'mark' | null;
-
-const COPY_LIMIT_CHARS = 500_000;
 
 function chapterText(ch: Chapter): string {
   return [ch.title, ...ch.paragraphs].join('\n\n');
@@ -492,33 +491,47 @@ export default function ReaderScreen() {
       .catch((e) => showToast(e instanceof Error ? e.message : 'Không sao chép được'));
   };
 
-  const copyChapters = (count: number) => {
+  /** Copies chapters [from, to] (TOC positions), clamped to the copy limit. */
+  const copyChapterRange = (fromIdx: number, toIdx: number) => {
+    const plan = planRange(metasRef.current, fromIdx, toIdx);
+    if (!plan) return;
     setSheet(null);
-    const list = metasRef.current;
-    let copied = 0;
+    const label = rangeLabel(metasRef.current, plan.from, plan.to);
     const text = (async () => {
-      const parts: string[] = [];
-      let size = 0;
-      for (let i = pos.idx; i < Math.min(list.length, pos.idx + count); i++) {
-        if (size + list[i].charCount > COPY_LIMIT_CHARS && copied > 0) break;
-        const ch = await ChaptersRepo.getByIndex(bookId, i);
-        if (!ch) break;
-        const t = chapterText(ch);
-        parts.push(t);
-        size += t.length;
-        copied++;
-      }
-      return parts.join('\n\n\n');
+      const chapters = await ChaptersRepo.getRange(bookId, plan.from, plan.to);
+      return chapters.map(chapterText).join('\n\n\n');
     })();
     copyText(text)
       .then(() =>
         showToast(
-          copied < count && pos.idx + copied < list.length
-            ? `Đã sao chép ${copied} chương (giới hạn ${COPY_LIMIT_CHARS.toLocaleString('vi-VN')} ký tự)`
-            : `Đã sao chép ${copied} chương`,
+          plan.truncated
+            ? `Đã sao chép ${label} (${plan.count} chương, giới hạn ${COPY_LIMIT_CHARS.toLocaleString('vi-VN')} ký tự)`
+            : `Đã sao chép ${label} (${plan.count} chương)`,
         ),
       )
       .catch((e) => showToast(e instanceof Error ? e.message : 'Không sao chép được'));
+  };
+
+  const [rangeFrom, setRangeFrom] = useState('');
+  const [rangeTo, setRangeTo] = useState('');
+  const openCopySheet = () => {
+    const cur = metasRef.current[pos.idx];
+    const n = cur ? displayNumber(cur) : pos.idx + 1;
+    setRangeFrom(String(n));
+    setRangeTo(String(n + 9));
+    setSheet('copy');
+  };
+  const customRange = useMemo(() => {
+    const a = resolveChapter(metas, parseInt(rangeFrom, 10), pos.idx);
+    if (a === null) return { error: rangeFrom ? `Không tìm thấy chương ${rangeFrom}` : 'Nhập chương bắt đầu' };
+    const b = resolveChapter(metas, parseInt(rangeTo, 10), a);
+    if (b === null) return { error: rangeTo ? `Không tìm thấy chương ${rangeTo}` : 'Nhập chương kết thúc' };
+    const plan = planRange(metas, a, b);
+    return plan ? { plan } : { error: 'Không có chương' };
+  }, [metas, rangeFrom, rangeTo, pos.idx]);
+  const quickRange = (count: number) => {
+    const plan = planRange(metas, pos.idx, pos.idx + count - 1);
+    return plan ? rangeLabel(metas, plan.from, plan.to) + (plan.count < count ? ` (${plan.count} chương)` : '') : '';
   };
 
   const removeHighlight = async (b: Bookmark) => {
@@ -674,7 +687,7 @@ export default function ReaderScreen() {
                 color={theme.chromeText}
                 onPress={() => updateSettings({ mode: paginated ? 'continuous' : 'paginated' })}
               />
-              <Tool icon="copy-outline" label="Sao chép" color={theme.chromeText} onPress={() => setSheet('copy')} />
+              <Tool icon="copy-outline" label="Sao chép" color={theme.chromeText} onPress={openCopySheet} />
               <Tool
                 icon={settings.theme === 'dark' || settings.theme === 'amoled' ? 'sunny-outline' : 'moon-outline'}
                 label={settings.theme === 'dark' || settings.theme === 'amoled' ? 'Sáng' : 'Tối'}
@@ -700,12 +713,60 @@ export default function ReaderScreen() {
       </Sheet>
 
       <Sheet visible={sheet === 'copy'} onClose={() => setSheet(null)} title="Sao chép" background={theme.chrome} textColor={theme.chromeText}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: space.sm }}>
         <Text style={{ color: theme.muted, paddingHorizontal: space.lg, paddingBottom: space.sm, fontSize: 13 }}>
           Muốn chép một đoạn: nhấn giữ lên chữ, kéo để chọn rồi chọn Sao chép (hoặc “Chọn tất cả”).
         </Text>
-        <SheetRow icon="document-text-outline" title="Sao chép chương hiện tại" theme={theme} onPress={copyChapter} />
-        <SheetRow icon="documents-outline" title="Sao chép 5 chương từ đây" theme={theme} onPress={() => copyChapters(5)} />
-        <SheetRow icon="documents-outline" title="Sao chép 20 chương từ đây" theme={theme} onPress={() => copyChapters(20)} />
+        <SheetRow icon="document-text-outline" title="Chương hiện tại" subtitle={meta?.title} theme={theme} onPress={copyChapter} />
+        <View style={[styles.rangeBox, { borderColor: theme.border }]}>
+          <Text style={{ color: theme.chromeText, fontSize: 15, fontWeight: '600' }}>Chọn khoảng chương</Text>
+          <View style={styles.rangeRow}>
+            <Text style={{ color: theme.muted, fontSize: 15 }}>Chương</Text>
+            <TextInput
+              value={rangeFrom}
+              onChangeText={(t) => setRangeFrom(t.replace(/[^0-9]/g, ''))}
+              keyboardType="number-pad"
+              inputMode="numeric"
+              selectTextOnFocus
+              style={[styles.rangeInput, { color: theme.chromeText, borderColor: theme.border, backgroundColor: theme.bg }]}
+            />
+            <Text style={{ color: theme.muted, fontSize: 15 }}>đến chương</Text>
+            <TextInput
+              value={rangeTo}
+              onChangeText={(t) => setRangeTo(t.replace(/[^0-9]/g, ''))}
+              keyboardType="number-pad"
+              inputMode="numeric"
+              selectTextOnFocus
+              style={[styles.rangeInput, { color: theme.chromeText, borderColor: theme.border, backgroundColor: theme.bg }]}
+            />
+          </View>
+          <Text style={{ color: 'error' in customRange ? theme.accent : theme.muted, fontSize: 13 }} numberOfLines={2}>
+            {'plan' in customRange && customRange.plan
+              ? `${rangeLabel(metas, customRange.plan.from, customRange.plan.to)} · ${customRange.plan.count} chương · ~${Math.round(customRange.plan.chars / 1000).toLocaleString('vi-VN')}k ký tự` +
+                (customRange.plan.truncated ? ' (đã cắt theo giới hạn 500.000 ký tự)' : '')
+              : customRange.error}
+          </Text>
+          <Button
+            compact
+            title="Sao chép khoảng này"
+            icon="copy-outline"
+            disabled={!('plan' in customRange)}
+            onPress={() => {
+              if ('plan' in customRange && customRange.plan) copyChapterRange(customRange.plan.from, customRange.plan.to);
+            }}
+          />
+        </View>
+        {[5, 10, 20].map((n) => (
+          <SheetRow
+            key={n}
+            icon="documents-outline"
+            title={`${n} chương từ đây`}
+            subtitle={quickRange(n)}
+            theme={theme}
+            onPress={() => copyChapterRange(pos.idx, pos.idx + n - 1)}
+          />
+        ))}
+        </ScrollView>
       </Sheet>
 
       <Sheet visible={sheet === 'more'} onClose={() => setSheet(null)} title={book?.title} background={theme.chrome} textColor={theme.chromeText}>
@@ -752,11 +813,30 @@ function Tool({ icon, label, onPress, color }: { icon: React.ComponentProps<type
   );
 }
 
-function SheetRow({ icon, title, onPress, theme }: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; onPress: () => void; theme: (typeof THEMES)['light'] }) {
+function SheetRow({
+  icon,
+  title,
+  subtitle,
+  onPress,
+  theme,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  title: string;
+  subtitle?: string;
+  onPress: () => void;
+  theme: (typeof THEMES)['light'];
+}) {
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.sheetRow, pressed && { opacity: 0.6 }]}>
       <Ionicons name={icon} size={20} color={theme.accent} style={{ width: 28 }} />
-      <Text style={{ color: theme.chromeText, fontSize: 16, flex: 1 }}>{title}</Text>
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: theme.chromeText, fontSize: 16 }}>{title}</Text>
+        {subtitle ? (
+          <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 13, marginTop: 2 }}>
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
     </Pressable>
   );
 }
@@ -812,5 +892,8 @@ const styles = StyleSheet.create({
   selDivider: { width: StyleSheet.hairlineWidth },
   toast: { position: 'absolute', alignSelf: 'center', backgroundColor: 'rgba(30,30,30,0.9)', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
   toastText: { color: '#fff', fontSize: 14 },
-  sheetRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, paddingVertical: 14 },
+  sheetRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, paddingVertical: 12 },
+  rangeBox: { marginHorizontal: space.lg, marginVertical: space.sm, padding: space.md, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, gap: 10 },
+  rangeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  rangeInput: { width: 76, flexGrow: 0, flexShrink: 0, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, fontSize: 16, textAlign: 'center', fontVariant: ['tabular-nums'] },
 });

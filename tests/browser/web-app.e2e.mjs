@@ -151,11 +151,28 @@ await test('reading position survives a full reload (IndexedDB)', async () => {
 await test('copy chapter puts the text on the clipboard', async () => {
   await page.mouse.click(195, 420);
   await page.getByRole('button', { name: 'Sao chép', exact: true }).click();
-  await page.getByText('Sao chép chương hiện tại').click();
+  await page.getByText('Chương hiện tại', { exact: true }).click();
   await page.getByText(/Đã sao chép chương/).waitFor({ timeout: 5000 });
   const clip = await page.evaluate(() => navigator.clipboard.readText());
   assert.ok(clip.startsWith('Chương 3: Gió Núi'), clip.slice(0, 40));
   assert.ok(clip.includes('(c3p1)'));
+});
+
+await test('copy a chapter range shows chapter numbers and copies those chapters', async () => {
+  await page.mouse.click(195, 420);
+  await page.getByRole('button', { name: 'Sao chép', exact: true }).click();
+  await page.getByText('5 chương từ đây').waitFor();
+  await page.getByText(/^Chương 3–7$/).waitFor(); // quick option shows the range
+  const inputs = page.locator('input[inputmode="numeric"]');
+  await inputs.nth(0).fill('2');
+  await inputs.nth(1).fill('4');
+  await page.getByText(/Chương 2–4 · 3 chương/).waitFor();
+  await shot('web-09-copy-range.png');
+  await page.getByRole('button', { name: 'Sao chép khoảng này' }).click();
+  await page.getByText(/Đã sao chép Chương 2–4 \(3 chương\)/).waitFor({ timeout: 5000 });
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  assert.ok(clip.startsWith('Chương 2: Khởi Đầu'), clip.slice(0, 30));
+  assert.ok(clip.includes('Chương 4: Kiếm Gỗ') && !clip.includes('Chương 5: Trăng Lạnh'));
 });
 
 await test('deep link refresh works (GitHub Pages 404 fallback)', async () => {

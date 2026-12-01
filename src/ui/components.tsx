@@ -2,7 +2,9 @@
 import React from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -250,6 +252,7 @@ export function Sheet({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: c.overlay }]} onPress={onClose} accessibilityLabel="Đóng" />
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetWrap} pointerEvents="box-none">
       <View
         style={[
           styles.sheet,
@@ -265,6 +268,7 @@ export function Sheet({
         ) : null}
         {children}
       </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -379,11 +383,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   segmentText: { fontSize: 14, fontWeight: '600' },
+  sheetWrap: { position: 'absolute', left: 0, right: 0, bottom: 0, top: 0, justifyContent: 'flex-end' },
   sheet: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
     paddingTop: space.sm,

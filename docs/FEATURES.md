@@ -28,7 +28,7 @@
 
 **Copy**
 - Chọn văn bản gốc của iOS/Android (một phần, Chọn tất cả, Sao chép) — không chặn.
-- Thanh nổi Sao chép / Đánh dấu khi đang chọn; Sao chép chương; sao chép 5 hoặc 20 chương (giới hạn 500.000 ký tự).
+- Thanh nổi Sao chép / Đánh dấu khi đang chọn; Sao chép chương; sao chép 5 / 10 / 20 chương (hiện rõ “Chương 63–72”) hoặc chọn khoảng “từ chương … đến chương …” (giới hạn 500.000 ký tự).
 - Giữ dấu tiếng Việt và xuống dòng; không lẫn thành phần giao diện.
 
 **Tuỳ chỉnh**: 6 phông hệ thống có đủ dấu, cỡ chữ 12–36, độ đậm 300–700, giãn dòng, giãn chữ, cách đoạn, căn trái/đều, thụt đầu dòng, lề ngang/dọc, 4 giao diện, khôi phục mặc định. Lưu trên máy.
