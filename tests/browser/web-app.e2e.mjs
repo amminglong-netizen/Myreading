@@ -188,7 +188,10 @@ await test('imports a novel from a chapter link (proxy mocked) and reads it', as
     <h1>Chương ${n}: Ma Vật ẩn thân ${n}</h1><div>Mục lục</div><div id="chapter-content">
     <p>Ở phía Đông khu căn cứ, Phương Bình cùng Diêu Tuấn tụ hợp lần thứ ${n}.</p>
     <p>Bên đối phương còn có một cô gái trẻ tuổi, người mặc áo Tshirt màu hồng.</p>
-    <p>“Đây là em họ của ta, Diêu Đồng.”</p></div></body></html>`;
+    <p>“Đây là em họ của ta, Diêu Đồng.”</p>
+    <p>Phương Bình gật đầu chào hỏi, trong lòng lại âm thầm tính toán chuyện ngày mai phải làm cho xong.</p>
+    <p>Gió đêm thổi qua bãi đất trống, mang theo mùi khói xe và tiếng còi xa xa của thành phố đang lên đèn.</p>
+    <p>Ba người đứng thêm một lúc rồi cùng nhau đi về phía quán ăn nhỏ ở đầu con hẻm quen thuộc.</p></div></body></html>`;
   await page.route('https://corsproxy.io/**', (route) => {
     const target = decodeURIComponent(new URL(route.request().url()).searchParams.get('url') ?? '');
     const n = parseInt(/chuong-(\d+)/.exec(target)?.[1] ?? '0', 10);

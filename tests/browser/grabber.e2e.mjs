@@ -35,28 +35,41 @@ const app = createServer((req, res) => {
 });
 
 const paras = (n) => [
-  `Ở phía Đông khu căn cứ, Phương Bình cùng Diêu Tuấn tụ hợp lần thứ ${n}.`,
-  'Bên đối phương còn có một cô gái trẻ tuổi, người mặc áo Tshirt màu hồng.',
-  '“Đây là em họ của ta, Diêu Đồng.”',
+  `Ở phía Đông khu căn cứ, Phương Bình cùng Diêu Tuấn tụ hợp lần thứ ${n}, trời vừa sập tối.`,
+  'Bên đối phương còn có một cô gái trẻ tuổi, người mặc áo Tshirt màu hồng, đứng cạnh chiếc xe cũ.',
+  '“Đây là em họ của ta, Diêu Đồng.” Diêu Tuấn cười giới thiệu, giọng có chút đắc ý.',
+  'Phương Bình gật đầu chào hỏi, trong lòng lại âm thầm tính toán chuyện ngày mai phải làm.',
+  'Gió đêm thổi qua bãi đất trống, mang theo mùi khói xe và tiếng còi xa xa của thành phố.',
+  'Ba người đứng thêm một lúc rồi cùng nhau đi về phía quán ăn nhỏ ở đầu con hẻm quen thuộc.',
 ];
+const NOVEL = 'Thần Bí Khôi Phục';
 let requests = 0;
+let vip = 0; // a locked chapter: page loads but never has story text
+const hits = new Map();
+// Looks like the site in the user's screenshot: breadcrumb with (double-encoded) &rsaquo;, reader
+// toolbar, the novel title in capitals and the chapter title repeated inside the content.
+function chapterPage(n, withStory) {
+  const title = `Chương ${n}: Ma Vật ${n}`;
+  const story = withStory ? `<p>${title}</p>${paras(n).map((p) => `<p>${p}</p>`).join('')}` : '';
+  const content =
+    n === 7 && withStory // rendered client-side
+      ? `<div class="chapter-c" id="chapter-content"></div><script>setTimeout(function(){document.getElementById('chapter-content').innerHTML=${JSON.stringify(story)}},300)</script>`
+      : `<div class="chapter-c" id="chapter-content">${story}</div>`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title} - ${NOVEL} - Mê Truyện Chữ</title></head><body>
+    <div class="breadcrumb">Trang chủ &amp;rsaquo;Huyền Huyễn &amp;rsaquo;<a href="/truyen/than-bi-khoi-phuc">${NOVEL}</a> &amp;rsaquo;${title}</div>
+    <div class="tools"><span>Màu nền</span> <span>Font chữ</span> <span>Chiều cao dòng</span></div>
+    <h2 class="truyen-title">${NOVEL.toUpperCase()}</h2>${n === 4 ? '' : `<h1 class="chapter-title">${title}</h1>`}
+    ${content}<div><a>&lsaquo;Chương trước</a></div><div><a>Chương tiếp &rsaquo;</a></div></body></html>`;
+}
 const site = createServer((req, res) => {
   requests++;
   const m = /^\/truyen\/than-bi-khoi-phuc\/chuong-(\d+)$/.exec(req.url.split('?')[0]);
   const n = m ? parseInt(m[1], 10) : 0;
   if (!m || n < 1 || n > LAST) return res.writeHead(404, { 'content-type': 'text/html' }).end('<h1>404</h1>');
-  const head = `<title>Chương ${n}: Ma Vật ${n} - Thần Bí Khôi Phục - Mê Truyện Chữ</title>`;
-  const nav = '<nav><a href="/">Trang chủ</a> » <a href="/truyen/than-bi-khoi-phuc">Thần Bí Khôi Phục</a></nav>';
-  // Even chapters ≥ 6 are rendered client-side (the raw HTML has no story text).
-  const body =
-    n >= 6
-      ? `<div id="chapter-content"></div><script>setTimeout(function(){document.getElementById('chapter-content').innerHTML=${JSON.stringify(
-          paras(n).map((p) => `<p>${p}</p>`).join(''),
-        )}},300)</script>`
-      : `<div id="chapter-content">${paras(n).map((p) => `<p>${p}</p>`).join('')}</div>`;
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(
-    `<!DOCTYPE html><html><head><meta charset="utf-8">${head}</head><body>${nav}<h1>Chương ${n}: Ma Vật ${n}</h1>${body}</body></html>`,
-  );
+  hits.set(n, (hits.get(n) ?? 0) + 1);
+  // Chapter 5 answers the first (too fast) request with an empty shell.
+  const withStory = n !== vip && !(n === 5 && hits.get(n) === 1);
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(chapterPage(n, withStory));
 });
 await Promise.all([new Promise((r) => app.listen(0, r)), new Promise((r) => site.listen(0, r))]);
 const appOrigin = `http://localhost:${app.address().port}`;
@@ -118,7 +131,7 @@ async function grab(fromPage, from, to) {
   await inputs.nth(0).fill(String(from));
   await inputs.nth(1).fill(String(to));
   await overlay.getByRole('button', { name: 'Bắt đầu tải' }).click();
-  await overlay.getByText(/^Xong \d+ chương/).waitFor({ timeout: 60000 });
+  await overlay.getByText(/^Xong \d+ chương/).waitFor({ timeout: 120000 });
   const status = await overlay.getByText(/^Xong \d+ chương/).innerText();
   const dl = page.waitForEvent('download');
   await overlay.getByRole('button', { name: 'Tải tệp xuống' }).click();
@@ -138,8 +151,23 @@ await test('bookmarklet on a chapter page downloads chapters (incl. JS-rendered)
   assert.equal(pkg.title, 'Thần Bí Khôi Phục');
   assert.equal(pkg.source, `${siteOrigin}/truyen/than-bi-khoi-phuc/chuong-{n}`);
   assert.deepEqual(pkg.chapters.map((c) => c.n), [3, 4, 5, 6, 7, 8]);
-  assert.deepEqual(pkg.chapters[4].paragraphs, paras(7), 'JS-rendered chapter read via hidden page');
-  assert.equal(pkg.chapters[0].title, 'Chương 3: Ma Vật 3');
+  for (const c of pkg.chapters) {
+    assert.deepEqual(c.paragraphs, paras(c.n), `chapter ${c.n}: only story text (no menus, no repeated titles)`);
+    assert.equal(c.title, `Chương ${c.n}: Ma Vật ${c.n}`, `chapter ${c.n} title`);
+  }
+  assert.ok(hits.get(5) >= 2, 'chapter 5 was retried after an empty answer');
+});
+
+await test('a locked/empty chapter stops the download there instead of saving junk', async () => {
+  vip = 4;
+  try {
+    const r = await grab(1, 1, 8);
+    assert.match(r.status, /Xong 3 chương · Chương 4 không có nội dung/);
+    const pkg = JSON.parse(readFileSync(r.path, 'utf8'));
+    assert.deepEqual(pkg.chapters.map((c) => c.n), [1, 2, 3]);
+  } finally {
+    vip = 0;
+  }
 });
 
 await test('the full (self-contained) bookmarklet also opens the grabber', async () => {
@@ -175,7 +203,7 @@ await test('the package imports into the app as a book and opens in the reader',
   await page.getByText('Thần Bí Khôi Phục', { exact: true }).first().click();
   await frame().locator('h1.ch-title', { hasText: 'Chương 3: Ma Vật 3' }).waitFor({ timeout: 15000 });
   const text = await frame().locator('#flow').innerText();
-  assert.ok(text.includes('Phương Bình cùng Diêu Tuấn tụ hợp lần thứ 3.'));
+  assert.ok(text.includes('Phương Bình cùng Diêu Tuấn tụ hợp lần thứ 3,'));
 });
 
 await test('a later package of the same novel appends only the new chapters', async () => {
@@ -186,9 +214,7 @@ await test('a later package of the same novel appends only the new chapters', as
     const m = /chuong-(\d+)$/.exec(req.url.split('?')[0]);
     const n = m ? parseInt(m[1], 10) : 0;
     if (!m || n < 1 || n > 10) return res.writeHead(404).end('404');
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(
-      `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Chương ${n}: Ma Vật ${n} - Thần Bí Khôi Phục</title></head><body><nav><a href="/truyen/than-bi-khoi-phuc">Thần Bí Khôi Phục</a></nav><h1>Chương ${n}: Ma Vật ${n}</h1><div id="chapter-content">${paras(n).map((p) => `<p>${p}</p>`).join('')}</div></body></html>`,
-    );
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(chapterPage(n, true));
   });
   assert.ok(prev === 8);
   const second = await grab(7, 7, 20);

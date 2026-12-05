@@ -18,7 +18,7 @@ const requested: string[] = [];
 let failFirstProxy = true;
 
 function chapterHtml(n: number) {
-  const paras = Array.from({ length: 5 }, (_, i) => `<p>Chương ${n} đoạn ${i + 1}: Phương Bình cùng Diêu Tuấn tụ hợp ở phía Đông khu căn cứ.</p>`).join('');
+  const paras = Array.from({ length: 8 }, (_, i) => `<p>Chương ${n} đoạn ${i + 1}: Phương Bình cùng Diêu Tuấn tụ hợp ở phía Đông khu căn cứ.</p>`).join('');
   return `<html><head><title>Chương ${n}: Tên ${n} - Thần Bí Khôi Phục - Mê Truyện Chữ</title>
   <meta property="og:title" content="Chương ${n}: Tên ${n} - Thần Bí Khôi Phục"></head>
   <body><h1>Chương ${n}: Tên ${n}</h1><div>Mục lục</div><div id="chapter-content">${paras}</div><a>Chương sau</a></body></html>`;
@@ -60,7 +60,7 @@ it('previews a chapter link through a working proxy (skipping a failing one)', a
   expect(p.number).toBe(3);
   expect(p.novelTitle).toBe('Thần Bí Khôi Phục');
   expect(p.chapter.title).toBe('Chương 3: Tên 3');
-  expect(p.chapter.paragraphs).toHaveLength(5);
+  expect(p.chapter.paragraphs).toHaveLength(8);
   expect(requested.some((u) => u.startsWith('https://api.allorigins.win'))).toBe(true);
 });
 
@@ -123,14 +123,23 @@ it('keeps AI-edited chapters only while the original text is unchanged', async (
 
 describe('.novel.json packages from the Safari bookmarklet', () => {
   const { writeFileSync } = require('node:fs');
-  const pkgFile = (name: string, from: number, to: number) => {
+  const story = (n: number) =>
+    Array.from({ length: 6 }, (_, i) => `Nội dung chương ${n}, đoạn ${i + 1}: Phương Bình cùng Diêu Tuấn tụ hợp ở phía Đông khu căn cứ, trời đã tối.`);
+  const junk = ['Trang chủ › Huyền Huyễn › Ma Vật Tế Đàn', 'Màu nền Font chữ Chiều cao dòng', 'MA VẬT TẾ ĐÀN', '‹Chương trước', 'Chương tiếp ›'];
+  const pkgFile = (name: string, from: number, to: number, opts: { junkAt?: number[]; skip?: number[]; slug?: string } = {}) => {
     const { buildPackage } = require('../src/core/web/package');
     const pkg = buildPackage({
       title: 'Ma Vật Tế Đàn',
       author: null,
-      source: 'https://metruyenchu.co/truyen/ma-vat-te-dan/chuong-{n}',
+      source: `https://metruyenchu.co/truyen/${opts.slug ?? 'ma-vat-te-dan'}/chuong-{n}`,
       host: 'metruyenchu.co',
-      chapters: Array.from({ length: to - from + 1 }, (_, i) => ({ n: from + i, title: `Chương ${from + i}: Tên`, paragraphs: [`Nội dung chương ${from + i}.`] })),
+      chapters: Array.from({ length: to - from + 1 }, (_, i) => from + i)
+        .filter((n) => !opts.skip?.includes(n))
+        .map((n) => ({
+          n,
+          title: `Chương ${n}: Tên ${n}`,
+          paragraphs: opts.junkAt?.includes(n) ? junk : [...junk.slice(0, 3), `Chương ${n}: Tên ${n}`, ...story(n), ...junk.slice(3)],
+        })),
     });
     const path = join(tmp, name);
     writeFileSync(path, JSON.stringify(pkg));
@@ -148,6 +157,29 @@ describe('.novel.json packages from the Safari bookmarklet', () => {
     expect(metas.map((m) => m.number)).toEqual([63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]);
     const r3 = await svc.importFiles([pkgFile('c.novel.json', 70, 72)]);
     expect(r3.packages[0].added).toBe(0);
+    // Site menus and the repeated title were removed on import.
+    const ch = (await repos.ChaptersRepo.getById(metas[0].id))!;
+    expect(ch.paragraphs).toEqual(story(63));
+  });
+
+  it('skips empty chapters, fills the gap later and repairs junk chapters saved by older versions', async () => {
+    const svc = require('../src/services/processing');
+    const r1 = await svc.importFiles([pkgFile('d.novel.json', 1, 5, { junkAt: [3], slug: 'truyen-b' })]);
+    expect(r1.packages[0].skipped).toEqual([3]);
+    const id = r1.packages[0].bookId;
+    let metas = await repos.ChaptersRepo.listMeta(id);
+    expect(metas.map((m) => m.startPage)).toEqual([1, 2, 4, 5]);
+    // A junk chapter saved by an older version of the bookmarklet:
+    const all = await repos.ChaptersRepo.getAllEditable(id);
+    const ch2 = all.find((c) => c.startPage === 2)!;
+    await repos.ChaptersRepo.replaceAll(id, all.map((c) => (c.id === ch2.id ? { ...c, title: 'Chương 2', paragraphs: junk } : c)));
+    const r2 = await svc.importFiles([pkgFile('e.novel.json', 2, 3, { slug: 'truyen-b' })]);
+    expect(r2.packages[0]).toMatchObject({ bookId: id, added: 1, firstAdded: 3, repaired: [2], skipped: [] });
+    metas = await repos.ChaptersRepo.listMeta(id);
+    expect(metas.map((m) => m.startPage)).toEqual([1, 2, 3, 4, 5]);
+    const fixed = (await repos.ChaptersRepo.getById(ch2.id))!;
+    expect(fixed.title).toBe('Chương 2: Tên 2');
+    expect(fixed.paragraphs).toEqual(story(2));
   });
 
   it('rejects JSON that is not a package', async () => {

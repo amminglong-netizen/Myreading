@@ -6,7 +6,7 @@
  *
  * Built by scripts/build-runtimes.mjs into public/grabber.js (served next to the web app).
  */
-import { chapterUrl, extractChapter, parseChapterUrl, titleFromSlug, type ExtractedChapter } from '../core/web/extract';
+import { chapterUrl, extractChapter, isSubstantial, parseChapterUrl, titleFromSlug, type ExtractedChapter } from '../core/web/extract';
 import { buildPackage, packageFileName, type PackageChapter } from '../core/web/package';
 
 const ID = 'novel-reader-grabber';
@@ -59,14 +59,14 @@ function numberInput(value: number): HTMLInputElement {
   return i;
 }
 
-/** Real chapter text, not just a breadcrumb or a "loading…" placeholder. */
-const substantial = (c: ExtractedChapter) => c.paragraphs.length >= 3 || c.paragraphs.join('').length >= 300;
+/** Real chapter text, not just the page shell (breadcrumb, toolbar, "loading…"). */
+const substantial = (c: ExtractedChapter) => isSubstantial(c.paragraphs);
 
 /**
  * Some sites fill the chapter text with JavaScript, so the raw HTML has no story text.
  * Fallback: open the chapter in a hidden same-origin iframe and read the rendered page.
  */
-function renderedChapter(url: string, timeoutMs = 15000): Promise<ExtractedChapter | null> {
+function renderedChapter(url: string, n: number, timeoutMs = 15000): Promise<ExtractedChapter | null> {
   return new Promise((resolve) => {
     const frame = document.createElement('iframe');
     Object.assign(frame.style, { position: 'fixed', width: '1px', height: '1px', left: '-10px', top: '-10px', opacity: '0', pointerEvents: 'none' });
@@ -77,20 +77,23 @@ function renderedChapter(url: string, timeoutMs = 15000): Promise<ExtractedChapt
       frame.remove();
       resolve(c);
     };
+    let loadedAt = 0;
     const poll = () => {
       try {
         const doc = frame.contentDocument;
         if (doc?.body) {
-          const c = extractChapter(doc.documentElement.outerHTML);
+          const c = extractChapter(doc.documentElement.outerHTML, { expected: n });
           if (substantial(c)) return finish(c);
         }
       } catch {
         return finish(null); // cross-origin redirect
       }
-      if (Date.now() - started > timeoutMs) return finish(null);
+      // Give scripts a few seconds after load to fill in the text.
+      if (Date.now() - started > timeoutMs || (loadedAt && Date.now() - loadedAt > 6000)) return finish(null);
       timer = setTimeout(poll, 500);
     };
     frame.onload = () => {
+      loadedAt = Date.now();
       clearTimeout(timer);
       timer = setTimeout(poll, 300);
     };
@@ -100,25 +103,31 @@ function renderedChapter(url: string, timeoutMs = 15000): Promise<ExtractedChapt
   });
 }
 
-async function fetchChapter(template: string, n: number): Promise<ExtractedChapter | 'not-found'> {
+type FetchResult = ExtractedChapter | 'not-found' | 'empty';
+
+async function fetchChapter(template: string, n: number): Promise<FetchResult> {
   const url = chapterUrl(template, n);
+  let loaded = false;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const res = await fetch(url, { credentials: 'include' });
-      if (res.status === 404) return 'not-found';
+      if (res.status === 404 || res.status === 410) return 'not-found';
       if (res.ok) {
-        const c = extractChapter(await res.text());
+        loaded = true;
+        const c = extractChapter(await res.text(), { expected: n });
         if (substantial(c)) return c;
-        const rendered = await renderedChapter(url);
+        // Story filled in by JavaScript → read the rendered page.
+        const rendered = await renderedChapter(url, n);
         if (rendered) return rendered;
-        if (c.paragraphs.length) return c;
       }
     } catch {
-      // retry
+      // network error → retry
     }
-    await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+    // Sites often answer fast requests with an empty shell: wait longer each time.
+    await new Promise((r) => setTimeout(r, 2500 * (attempt + 1)));
   }
-  throw new Error(`Không tải được chương ${n}.`);
+  if (loaded) return 'empty';
+  throw new Error(`Không tải được chương ${n} (lỗi mạng).`);
 }
 
 function run() {
@@ -128,7 +137,7 @@ function run() {
     alert('Novel Reader: hãy mở một trang CHƯƠNG truyện (link dạng …/chuong-123) rồi bấm lại dấu trang “Lấy truyện”.');
     return;
   }
-  const here = extractChapter(document.documentElement.outerHTML, { slug: parsed.slug });
+  const here = extractChapter(document.documentElement.outerHTML, { slug: parsed.slug, expected: parsed.number });
   const novelTitle = here.novelTitle ?? titleFromSlug(parsed.slug);
 
   const overlay = el('div', {
@@ -158,7 +167,7 @@ function run() {
   card.appendChild(titleInput);
 
   const info = el('div', { color: C.muted, fontSize: '14px', lineHeight: '20px' });
-  info.textContent = here.paragraphs.length
+  info.textContent = substantial(here)
     ? `Trang này: ${here.title ?? `Chương ${parsed.number}`} (${here.paragraphs.length} đoạn).`
     : 'Chưa đọc được nội dung trang này — vẫn thử tải các chương.';
   card.appendChild(info);
@@ -202,10 +211,10 @@ function run() {
     let ended = '';
     const total = b - a + 1;
     try {
-      for (let n = a; n <= b && !stop && !ended; n += 3) {
-        const nums = [n, n + 1, n + 2].filter((k) => k <= b);
+      for (let n = a; n <= b && !stop && !ended; n += 2) {
+        const nums = [n, n + 1].filter((k) => k <= b);
         const results = await Promise.all(
-          nums.map((k) => (k === parsed.number && substantial(here) ? Promise.resolve(here) : fetchChapter(parsed.template, k))),
+          nums.map((k) => (k === parsed.number && substantial(here) ? Promise.resolve<FetchResult>(here) : fetchChapter(parsed.template, k))),
         );
         for (let i = 0; i < results.length; i++) {
           const r = results[i];
@@ -213,11 +222,15 @@ function run() {
             ended = `Hết chương ở ${nums[i] - 1}.`;
             break;
           }
+          if (r === 'empty') {
+            ended = `Chương ${nums[i]} không có nội dung (trang chặn tải nhanh, chương khoá/VIP hoặc cần đăng nhập) — đã dừng ở đây. Lần sau bấm lại từ chương ${nums[i]}.`;
+            break;
+          }
           got.push({ n: nums[i], title: r.title ?? `Chương ${nums[i]}`, paragraphs: r.paragraphs });
         }
         bar.style.width = `${Math.round((got.length / total) * 100)}%`;
         status.textContent = `Đã lấy ${got.length}/${total} chương · ${got[got.length - 1]?.title ?? ''}`;
-        await new Promise((r) => setTimeout(r, 200));
+        await new Promise((r) => setTimeout(r, 500));
       }
     } catch (e) {
       ended = `${e instanceof Error ? e.message : e} Đã dừng.`;

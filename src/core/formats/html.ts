@@ -7,16 +7,30 @@ const NAMED: Record<string, string> = {
   lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»', copy: '©', reg: '®',
   trade: '™', middot: '·', bull: '•', shy: '', zwnj: '', zwj: '', thinsp: ' ', ensp: ' ', emsp: ' ',
   deg: '°', times: '×', divide: '÷', euro: '€', pound: '£', yen: '¥', sect: '§', para: '¶',
+  lsaquo: '‹', rsaquo: '›', sbquo: '‚', bdquo: '„', prime: '′', dagger: '†', larr: '←', rarr: '→',
+  uarr: '↑', darr: '↓', harr: '↔', iexcl: '¡', iquest: '¿', cent: '¢', curren: '¤',
+  brvbar: '¦', uml: '¨', ordf: 'ª', ordm: 'º', not: '¬', macr: '¯', plusmn: '±', sup1: '¹', sup2: '²',
+  sup3: '³', acute: '´', micro: 'µ', cedil: '¸', frac14: '¼', frac12: '½', frac34: '¾', minus: '−',
+  hearts: '♥', star: '☆', starf: '★', check: '✓', infin: '∞', asymp: '≈', ne: '≠', le: '≤', ge: '≥',
+  agrave: 'à', aacute: 'á', acirc: 'â', atilde: 'ã', egrave: 'è', eacute: 'é', ecirc: 'ê', igrave: 'ì',
+  iacute: 'í', ograve: 'ò', oacute: 'ó', ocirc: 'ô', otilde: 'õ', ugrave: 'ù', uacute: 'ú', yacute: 'ý',
+};
+/** Entities whose case matters (uppercase letters). */
+const NAMED_CASE: Record<string, string> = {
+  Agrave: 'À', Aacute: 'Á', Acirc: 'Â', Atilde: 'Ã', Egrave: 'È', Eacute: 'É', Ecirc: 'Ê', Igrave: 'Ì',
+  Iacute: 'Í', Ograve: 'Ò', Oacute: 'Ó', Ocirc: 'Ô', Otilde: 'Õ', Ugrave: 'Ù', Uacute: 'Ú', Yacute: 'Ý',
+  Prime: '″', Dagger: '‡',
 };
 
 export function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, body: string) => {
+  // Double-encoded entities ("&amp;rsaquo;") are common on novel sites.
+  return s.replace(/&amp;(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, '&$1;').replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (m, body: string) => {
     if (body[0] === '#') {
       const cp = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
       if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff) return '';
       return String.fromCodePoint(cp);
     }
-    const v = NAMED[body.toLowerCase()];
+    const v = NAMED_CASE[body] ?? NAMED[body.toLowerCase()];
     return v ?? m;
   });
 }

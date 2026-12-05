@@ -2,9 +2,9 @@
  * Web books (format "web"): shared helpers + importing .novel.json packages made by the
  * Safari "Lấy truyện" bookmarklet. No dependency on the processing queue.
  */
-import type { ExtractedChapter } from '../core/web/extract';
 import { parseHeading } from '../core/chapters/patterns';
-import { newChapters, type WebPackage } from '../core/web/package';
+import type { WebPackage } from '../core/web/package';
+import { cleanStoryParagraphs, isSubstantial, type ExtractedChapter } from '../core/web/extract';
 import { newId } from '../storage/db';
 import { BooksRepo, ChaptersRepo, type ChapterInput } from '../storage/repositories';
 import { useLibrary } from '../stores';
@@ -40,15 +40,42 @@ export interface PackageImportResult {
   appended: boolean;
   firstAdded: number | null;
   lastAdded: number | null;
+  /** Saved chapters fixed with this package (empty/junk content replaced, site menus removed, title completed). */
+  repaired: number[];
+  /** Chapters of the package without real story text (not imported). */
+  skipped: number[];
 }
 
-/** Imports a .novel.json package: appends to the book of the same source, or creates a new one. */
+const bareTitle = (t: string) => {
+  const h = parseHeading(t);
+  return !h || (h.kind === 'chapter' && !h.name);
+};
+
+/**
+ * Imports a .novel.json package: adds its chapters to the book of the same source (creating it
+ * if needed). Chapters are cleaned again (site menus, repeated titles); ones without story text are
+ * skipped. Chapters already saved are repaired when they were empty/junk or untitled.
+ */
 export async function importWebPackage(pkg: WebPackage): Promise<PackageImportResult> {
   const books = await BooksRepo.list();
   const existing = books.find((b) => b.format === 'web' && b.sourceUrl === pkg.source);
+  const novelTitle = existing?.title ?? pkg.title;
+
+  const skipped: number[] = [];
+  const incoming = new Map<number, ChapterInput>();
+  for (const c of pkg.chapters) {
+    const paragraphs = cleanStoryParagraphs(c.paragraphs, { title: c.title, novelTitle: pkg.title, number: c.n });
+    if (!isSubstantial(paragraphs)) {
+      skipped.push(c.n);
+      continue;
+    }
+    if (!incoming.has(c.n)) incoming.set(c.n, toInput(c.n, { title: c.title, number: null, paragraphs, novelTitle: null, author: null }));
+  }
+
   let bookId = existing?.id ?? null;
-  const last = bookId ? await lastSourceNumber(bookId) : null;
-  const chapters = newChapters(pkg, last);
+  const repaired: number[] = [];
+  const added: number[] = [];
+
   if (!bookId) {
     bookId = newId();
     await BooksRepo.insert({
@@ -64,18 +91,63 @@ export async function importWebPackage(pkg: WebPackage): Promise<PackageImportRe
       status: 'ready',
       sourceUrl: pkg.source,
     });
+    const list = [...incoming.entries()].sort((a, b) => a[0] - b[0]);
+    await ChaptersRepo.append(bookId, list.map(([, c]) => c));
+    added.push(...list.map(([n]) => n));
+  } else {
+    const current = await ChaptersRepo.getAllEditable(bookId);
+    let changed = false;
+    const merged: ChapterInput[] = [];
+    const seen = new Set<number>();
+    for (const ch of current) {
+      const n = ch.startPage;
+      let next: ChapterInput = { ...ch, startPage: ch.startPage, origin: ch.origin, readAt: ch.readAt };
+      if (n != null) {
+        seen.add(n);
+        const fresh = incoming.get(n);
+        if (fresh && !isSubstantial(ch.paragraphs)) {
+          next = { ...fresh, id: ch.id, readAt: ch.readAt };
+        } else {
+          const cleaned = cleanStoryParagraphs(ch.paragraphs, { title: ch.title, novelTitle, number: n });
+          if (cleaned.length !== ch.paragraphs.length && isSubstantial(cleaned)) next = { ...next, paragraphs: cleaned };
+          if (fresh && bareTitle(ch.title) && !bareTitle(fresh.title)) {
+            next = { ...next, title: fresh.title, name: fresh.name, number: fresh.number, volume: fresh.volume };
+          }
+        }
+        if (next.paragraphs !== ch.paragraphs || next.title !== ch.title) {
+          repaired.push(n);
+          changed = true;
+        }
+        // Missing chapters that belong before this one (gaps left by earlier downloads).
+        const before = [...incoming.keys()].filter((k) => k < n && !seen.has(k)).sort((a, b) => a - b);
+        for (const k of before) {
+          merged.push(incoming.get(k)!);
+          seen.add(k);
+          added.push(k);
+          changed = true;
+        }
+      }
+      merged.push(next);
+    }
+    const tail = [...incoming.keys()].filter((k) => !seen.has(k)).sort((a, b) => a - b);
+    if (changed) {
+      await ChaptersRepo.replaceAll(bookId, [...merged, ...tail.map((k) => incoming.get(k)!)]);
+    } else if (tail.length) {
+      await ChaptersRepo.append(bookId, tail.map((k) => incoming.get(k)!));
+    }
+    added.push(...tail);
   }
-  if (chapters.length) {
-    await ChaptersRepo.append(bookId, chapters.map((c) => toInput(c.n, { title: c.title, number: null, paragraphs: c.paragraphs, novelTitle: null, author: null })));
-    await BooksRepo.update(bookId, { status: 'ready', error: null });
-  }
+  if (added.length || repaired.length) await BooksRepo.update(bookId, { status: 'ready', error: null });
   await useLibrary.getState().reload();
+  added.sort((a, b) => a - b);
   return {
     bookId,
-    title: existing?.title ?? pkg.title,
-    added: chapters.length,
+    title: novelTitle,
+    added: added.length,
     appended: !!existing,
-    firstAdded: chapters[0]?.n ?? null,
-    lastAdded: chapters[chapters.length - 1]?.n ?? null,
+    firstAdded: added[0] ?? null,
+    lastAdded: added[added.length - 1] ?? null,
+    repaired,
+    skipped,
   };
 }

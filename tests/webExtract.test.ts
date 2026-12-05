@@ -1,4 +1,5 @@
-import { chapterUrl, extractChapter, innerHtmlAt, normalizeUrl, parseChapterUrl, titleFromSlug } from '../src/core/web/extract';
+import { chapterUrl, cleanStoryParagraphs, extractChapter, innerHtmlAt, isSubstantial, normalizeUrl, parseChapterUrl, titleFromSlug } from '../src/core/web/extract';
+import { decodeEntities } from '../src/core/formats/html';
 import { buildPackage, newChapters, packageFileName, parsePackage } from '../src/core/web/package';
 
 const para = (i: number) => `Đây là đoạn văn số ${i}, Phương Bình cùng Diêu Tuấn tụ hợp ở phía Đông khu căn cứ.`;
@@ -93,5 +94,42 @@ describe('novel package (.novel.json from the Safari bookmarklet)', () => {
     const pkg = parsePackage(JSON.stringify(buildPackage(base)));
     expect(newChapters(pkg, 11).map((c) => c.n)).toEqual([12]);
     expect(newChapters(pkg, null).map((c) => c.n)).toEqual([11, 12]);
+  });
+});
+
+describe('site chrome, duplicated titles and empty shells', () => {
+  const NOVEL = 'Ta Dựa Vào Tránh Hung Thiên Phú Cẩu Đạo Trường Sinh [C]';
+  const TITLE = 'Chương 6: Ngoại môn viện, thiên kiêu cùng cạnh tranh';
+  const story = Array.from({ length: 6 }, (_, i) => `<p>${para(i + 1)}</p>`).join('');
+  const shell = (content: string, extra = '') => `<!DOCTYPE html><html><head><title>${TITLE} - ${NOVEL}</title></head><body>
+    <div class="breadcrumb">Trang chủ &amp;rsaquo;Huyền Huyễn &amp;rsaquo;${NOVEL} &amp;rsaquo;${TITLE}</div>
+    <div class="toolbar"><span>Màu nền</span> <span>Font chữ</span> <span>Chiều cao dòng</span></div>
+    <h2 class="truyen-title">${NOVEL.toUpperCase()}</h2>${extra}
+    <div class="chapter-c">${content}</div>
+    <div><a>&lsaquo;Chương trước</a></div><div><a>Chương tiếp &rsaquo;</a></div></body></html>`;
+
+  it('decodes every entity, including double-encoded ones', () => {
+    expect(decodeEntities('Trang chủ &amp;rsaquo; A &rsaquo; B &lsaquo; &Agrave;')).toBe('Trang chủ › A › B ‹ À');
+  });
+  it('drops breadcrumbs, toolbars, navigation and the repeated titles', () => {
+    const c = extractChapter(shell(`<h3>${TITLE}</h3><p>${NOVEL}</p>${story}<p>Chương 6</p>`, `<h1 class="chapter-title">${TITLE}</h1>`), { expected: 6 });
+    expect(c.title).toBe(TITLE);
+    expect(c.paragraphs).toEqual([1, 2, 3, 4, 5, 6].map(para));
+    expect(isSubstantial(c.paragraphs)).toBe(true);
+  });
+  it('a page whose story is loaded later by JavaScript is not mistaken for a chapter', () => {
+    const c = extractChapter(shell(''), { expected: 6 });
+    expect(c.title).toBe(TITLE); // from the document title
+    expect(isSubstantial(c.paragraphs)).toBe(false);
+    expect(c.paragraphs.join('\n')).not.toMatch(/Trang chủ|Màu nền|Chương trước|rsaquo/);
+  });
+  it('prefers a named title of the expected chapter over a bare "Chương 6" or the novel name', () => {
+    const html = `<html><head><title>${TITLE} | Site</title></head><body><h1>${NOVEL}</h1><h2>Chương 6</h2><div class="chapter-c">${story}</div></body></html>`;
+    expect(extractChapter(html, { expected: 6 }).title).toBe(TITLE);
+    expect(extractChapter(html, { expected: 7 }).title).toBeNull();
+  });
+  it('keeps story lines that merely start with "Chương" or mention the toolbar words', () => {
+    const lines = ['Chương 6 này hắn đọc đi đọc lại ba lần, vẫn không hiểu vì sao.', 'Hắn đổi màu nền của trận pháp sang màu đỏ thẫm, khí thế bức người.'];
+    expect(cleanStoryParagraphs(lines, { title: TITLE, number: 6 })).toEqual(lines);
   });
 });

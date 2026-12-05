@@ -12,16 +12,16 @@ Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrom
 | PDF thật end-to-end (`tests/pdf.integration.test.ts`) | `npm test` | ✅ 13/13 |
 | Ứng dụng + SQLite + dịch vụ (`tests/app.integration.test.ts`) | `npm test` | ✅ 13/13 |
 | Sao chép khoảng chương (`tests/copyRange.test.ts`) | `npm test` | ✅ 3/3 |
-| Trích nội dung trang web (`tests/webExtract.test.ts`) | `npm test` | ✅ 11/11 |
-| Nhập từ link + bản biên tập (`tests/webImport.integration.test.ts`) | `npm test` | ✅ 7/7 |
+| Trích nội dung trang web (`tests/webExtract.test.ts`) | `npm test` | ✅ 16/16 |
+| Nhập từ link + bản biên tập (`tests/webImport.integration.test.ts`) | `npm test` | ✅ 8/8 |
 | Biên tập AI, API giả lập (`tests/ai.test.ts`) | `npm test` | ✅ 7/7 |
 | Runtime đọc truyện trong Chrome (`tests/browser/reader.browser.mjs`) | `npm run test:browser` | ✅ 17/17 |
 | Bản web end-to-end trong Chrome giả lập iPhone (`tests/browser/web-app.e2e.mjs`) | `node tests/browser/web-app.e2e.mjs` | ✅ 16/16 |
-| Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 6/6 |
+| Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 7/7 |
 | Đóng gói Metro → Hermes bytecode iOS + Android | `npx expo export -p ios -p android` | ✅ iOS 9,4 MB · Android 9,6 MB |
 | expo-doctor | `npx expo-doctor` | 18/20 (2 mục cần mạng tới exp.host, không phải lỗi dự án) |
 
-**Tổng: 147 test tự động (108 Jest + 17 runtime đọc + 16 end-to-end bản web + 6 end-to-end dấu trang Lấy truyện), tất cả đạt.**
+**Tổng: 154 test tự động (114 Jest + 17 runtime đọc + 16 end-to-end bản web + 7 end-to-end dấu trang Lấy truyện), tất cả đạt.**
 
 Bản web được kiểm tra đúng như GitHub Pages phục vụ (đường dẫn `/Myreading/`, trang 404 dự phòng): mở trang gốc → thư viện trống,
 nhập PDF qua hộp chọn tệp, xử lý, mở sách, chạm cạnh lật trang, mục lục, chuyển cuộn dọc, tải lại trang vẫn đúng vị trí,
@@ -33,6 +33,11 @@ sao chép chương vào clipboard, mở lại đường dẫn sâu, xoá sách c
 Đợt 3 (01/12): dấu trang “Lấy truyện” được kiểm tra trên một trang truyện giả lập ở origin khác: sao chép mã từ màn hình Nhập, chạy trên trang chương,
 tải 6 chương (3 chương hiển thị chữ bằng JavaScript → đọc qua trang ẩn), tự dừng ở chương cuối (404), tải tệp `.novel.json`, nhập vào app, mở đọc;
 lần sau lấy chương 7–10 → app chỉ nối thêm 9–10. Phát hiện và đã sửa: trang chữ-bằng-JS bị lấy nhầm dòng breadcrumb làm nội dung.
+
+Đợt 4 (05/12, từ phản hồi dùng thật): chương bị lấy thành breadcrumb + thanh công cụ (“Màu nền Font chữ Chiều cao dòng”, `&rsaquo;` không giải mã), thiếu tên chương, tên chương lặp trong nội dung.
+Đã sửa: giải mã đủ thực thể HTML (kể cả mã hoá kép `&amp;rsaquo;`); lọc breadcrumb/thanh công cụ/điều hướng/dòng thông tin; bỏ tên chương và tên truyện lặp trong nội dung;
+chọn tên chương theo đúng số chương trong link (ưu tiên tên có phần tên riêng, lấy từ thẻ tiêu đề trang nếu cần); chỉ nhận chương có nội dung thật (≥ 400 ký tự văn bản dài) —
+trang rỗng thì thử lại chậm hơn và đọc trang đã hiển thị, vẫn rỗng thì dừng ở chương đó thay vì lưu rác. Khi nhập gói: lọc lại, bỏ qua chương rỗng, sửa các chương lỗi đã lưu trước đó, chèn chương còn thiếu đúng vị trí. Trang giả lập trong test e2e mô phỏng đúng trang trong ảnh chụp.
 
 Đợt 3 (01/12): nhập từ link (8 test trích nội dung + 5 test tích hợp với website giả lập: proxy lỗi → proxy khác, dừng ở chương cuối, tải thêm, proxy riêng, huỷ bản biên tập khi sửa chương), biên tập AI (7 test: header gọi API từ trình duyệt, giữ thứ tự đoạn, lỗi khoá/hết tiền, tự thử lại khi quá tải), và 2 test end-to-end trên bản web (nhập link → đọc; nhập khoá → biên tập → bật/tắt bản gốc).
 

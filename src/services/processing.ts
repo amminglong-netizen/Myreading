@@ -16,7 +16,7 @@ import { EngineError } from '../engines/pdf/PdfEngineClient';
 import { newId } from '../storage/db';
 import { byteSource, deleteBookFiles, extensionOf, fileHash, readBytes, readPickedText, saveCover, storeBookFile } from '../storage/files';
 import { parsePackage } from '../core/web/package';
-import { importWebPackage } from './webBooks';
+import { importWebPackage, type PackageImportResult } from './webBooks';
 import { BookmarksRepo, BooksRepo, ChaptersRepo, ProgressRepo, RawPagesRepo } from '../storage/repositories';
 import type { Book } from '../storage/models';
 import { useJobs, useLibrary } from '../stores';
@@ -120,7 +120,7 @@ export function checkCancelled(bookId: string) {
 export interface ImportOutcome {
   imported: string[];
   /** .novel.json packages from the "Lấy truyện" bookmarklet. */
-  packages: { bookId: string; title: string; added: number; appended: boolean; firstAdded: number | null; lastAdded: number | null }[];
+  packages: PackageImportResult[];
   duplicates: { file: PickedFile; existing: Book }[];
   rejected: { file: PickedFile; reason: string }[];
 }

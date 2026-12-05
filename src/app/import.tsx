@@ -74,11 +74,15 @@ export default function ImportScreen() {
   const finish = (count: number, problems: string[], packages: ImportOutcome['packages'] = []) => {
     if (problems.length) Alert.alert('Một số tệp không nhập được', problems.join('\n'));
     if (packages.length) {
-      const lines = packages.map((p) =>
-        p.added
-          ? `• ${p.title}: ${p.appended ? 'nối thêm' : 'thêm'} ${p.added} chương (${p.firstAdded}–${p.lastAdded})`
-          : `• ${p.title}: các chương trong tệp đã có sẵn`,
-      );
+      const range = (ns: number[]) => (ns.length > 6 ? `${ns.slice(0, 6).join(', ')}…` : ns.join(', '));
+      const lines = packages.map((p) => {
+        const parts = [
+          p.added ? `${p.appended ? 'nối thêm' : 'thêm'} ${p.added} chương (${p.firstAdded}–${p.lastAdded})` : null,
+          p.repaired.length ? `sửa ${p.repaired.length} chương bị lỗi (${range(p.repaired)})` : null,
+          p.skipped.length ? `bỏ qua ${p.skipped.length} chương không có nội dung (${range(p.skipped)}) — hãy lấy lại các chương này` : null,
+        ].filter(Boolean);
+        return `• ${p.title}: ${parts.length ? parts.join('; ') : 'các chương trong tệp đã có sẵn'}`;
+      });
       Alert.alert('Đã nhập gói truyện', lines.join('\n'));
     }
     if (count > 0) router.replace('/processing');

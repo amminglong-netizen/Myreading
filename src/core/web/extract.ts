@@ -95,28 +95,86 @@ export function innerHtmlAt(html: string, start: number): string | null {
 const CONTENT_HINT =
   /\b(?:id|class)\s*=\s*["'][^"']*(chapter[-_]?c(?:ontent)?|chapter-body|chapter_content|chapterContent|box-chap|reading-content|reading|chuong-content|content-chapter|article-content|entry-content|txt|content)\b[^"']*["']/gi;
 
-/** UI labels / navigation lines that are never story text. */
-const JUNK_LINE =
-  /^(?:cấu hình|mục lục|chương trước|chương sau|chương tiếp|báo lỗi|bình luận|đánh dấu|tải app|cài đặt|danh sách chương|chọn chương|trang chủ|đăng nhập|đăng ký|lên đầu trang|ẩn quảng cáo|theo dõi|đề cử|tặng quà|previous chapter|next chapter|table of contents|«|»|‹|›|<|>|\d+\s*\/\s*\d+)$/i;
+// ---------- what is (not) story text ----------
 
-function cleanParagraphs(paras: Paragraph[], title: string | null): string[] {
+/** Comparison key: lowercase, punctuation and spacing ignored ("TA DỰA VÀO … [C]" = "Ta dựa vào … (C)"). */
+function key(s: string): string {
+  return s.normalize('NFC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ' ').trim();
+}
+
+/** Reader-toolbar / navigation vocabulary of novel sites. A line made only of these is UI, not story. */
+const UI_PHRASES = [
+  'màu nền', 'màu chữ', 'font chữ', 'phông chữ', 'cỡ chữ', 'kích thước chữ', 'kích cỡ chữ', 'chiều cao dòng',
+  'giãn dòng', 'khoảng cách dòng', 'chiều rộng', 'độ rộng', 'kiểu chữ', 'căn lề', 'chế độ đọc', 'chế độ tối',
+  'chế độ ban đêm', 'cài đặt', 'cấu hình', 'tùy chỉnh', 'tuỳ chỉnh', 'mục lục', 'danh sách chương', 'chọn chương',
+  'chương trước', 'chương sau', 'chương tiếp theo', 'chương tiếp', 'chương kế', 'báo lỗi', 'báo cáo', 'bình luận',
+  'đánh dấu', 'tải app', 'trang chủ', 'đăng nhập', 'đăng ký', 'theo dõi', 'đề cử', 'tặng quà', 'nghe truyện',
+  'tự động cuộn', 'lên đầu trang', 'ẩn quảng cáo', 'quay lại', 'chia sẻ', 'yêu thích', 'đọc tiếp', 'đóng', 'mặc định',
+  'previous chapter', 'next chapter', 'previous', 'next', 'table of contents', 'chapter list', 'settings',
+  'background', 'font size', 'font', 'line height', 'prev',
+];
+const UI_RE = new RegExp(UI_PHRASES.map((p) => p.replace(/\s+/g, '\\s+')).join('|'), 'giu');
+const META_LINE = /^(tác giả|thể loại|nguồn|trạng thái|lượt xem|lượt đọc|người mua|cập nhật|đăng lúc|số chữ|converter|dịch giả|editor|nhóm dịch)\s*[:：]/i;
+
+function isUiLine(s: string): boolean {
+  if (s.length > 160) return false;
+  if (META_LINE.test(s)) return true;
+  // Breadcrumbs: "Trang chủ › Huyền Huyễn › Tên truyện › Chương 6".
+  if (/[‹›]/.test(s) || /^trang chủ(?=[\s»>›/:|]|$)/i.test(s)) return true;
+  if ((s.match(/\s[»>/|]\s/g) ?? []).length >= 2) return true;
+  const rest = s.replace(UI_RE, ' ').replace(/[\s\p{P}\p{S}\d]+/gu, '');
+  return rest.length === 0;
+}
+
+export interface CleanContext {
+  title?: string | null;
+  novelTitle?: string | null;
+  /** Expected chapter number (from the URL). */
+  number?: number | null;
+}
+
+/**
+ * Removes non-story lines: site toolbars, breadcrumbs, navigation, meta lines, and the chapter /
+ * novel title repeated inside the content.
+ */
+export function cleanStoryParagraphs(paragraphs: string[], ctx: CleanContext = {}): string[] {
+  const titleKey = ctx.title ? key(ctx.title) : null;
+  const novelKey = ctx.novelTitle ? key(ctx.novelTitle) : null;
   const out: string[] = [];
-  const t = title ? title.toLowerCase() : null;
-  for (const p of paras) {
-    const s = p.text.trim();
-    if (!s) continue;
-    if (JUNK_LINE.test(s)) continue;
-    if (t && s.toLowerCase() === t && out.length === 0) continue; // title repeated inside the content
+  for (const raw of paragraphs) {
+    const s = raw.trim();
+    if (!s || isUiLine(s)) continue;
+    if (s.length < 250) {
+      const k = key(s);
+      if (!k) continue;
+      if (titleKey && (k === titleKey || (k.length > 6 && titleKey.endsWith(k) && /^(chương|chapter)/i.test(s)))) continue;
+      if (novelKey && k === novelKey) continue;
+      if (novelKey && titleKey && k === `${novelKey} ${titleKey}`) continue;
+      // A heading for this same chapter near the top ("Chương 6", "Chương 6: …").
+      if (s.length < 150 && !/[.!?…”"]$/.test(s)) {
+        const h = parseHeading(s);
+        if (h?.kind === 'chapter' && (ctx.number == null || h.number === ctx.number) && (out.length < 4 || !h.name)) continue;
+      }
+    }
     out.push(s);
   }
   return out;
 }
 
+/** Amount of story-like text (long lines). */
+export function storyChars(paragraphs: string[]): number {
+  let n = 0;
+  for (const p of paragraphs) if (p.length >= 30) n += p.length;
+  return n;
+}
+
+/** True when the paragraphs look like a real chapter, not just a page shell (title, menus…). */
+export function isSubstantial(paragraphs: string[]): boolean {
+  return storyChars(paragraphs) >= 400 && paragraphs.filter((p) => p.length >= 30).length >= 3;
+}
+
 function score(paragraphs: string[]): number {
-  // Story text: many reasonably long paragraphs.
-  let s = 0;
-  for (const p of paragraphs) if (p.length >= 25) s += p.length;
-  return s;
+  return storyChars(paragraphs.filter((p) => p.length >= 25));
 }
 
 export interface ExtractedChapter {
@@ -156,16 +214,55 @@ function guessNovelTitle(html: string, chapterTitle: string | null, slug: string
   return null;
 }
 
-export function extractChapter(rawHtml: string, opts: { slug?: string | null } = {}): ExtractedChapter {
+const TITLE_HINT =
+  /\b(?:id|class)\s*=\s*["'][^"']*\b((?:chapter|chap|chuong)[-_]?(?:title|name|tit|heading)|title[-_]?(?:chapter|chap|chuong)|chapter-c-title)\b[^"']*["']/gi;
+
+/** Picks the chapter title: a heading-like text (prefer the expected number and a named title). */
+function chooseTitle(html: string, expected: number | null): string | null {
+  const candidates: { text: string; from: 'heading' | 'hint' | 'doc' | 'body' }[] = [];
+  for (const m of html.matchAll(/<h([1-4])\b[^>]*>([\s\S]*?)<\/h\1>/gi)) candidates.push({ text: textOf(m[2]), from: 'heading' });
+  TITLE_HINT.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TITLE_HINT.exec(html))) {
+    const tagStart = html.lastIndexOf('<', m.index);
+    const inner = tagStart >= 0 ? innerHtmlAt(html, tagStart) : null;
+    if (inner) candidates.push({ text: textOf(inner), from: 'hint' });
+  }
+  const docTitle = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1];
+  for (const t of [metaContent(html, 'og:title'), docTitle ? textOf(docTitle) : null]) {
+    if (!t) continue;
+    for (const part of t.split(/\s+[-–—|]\s+|\s*\|\s*/)) candidates.push({ text: part.trim(), from: 'doc' });
+  }
+  const body = /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? '';
+  for (const p of htmlToParagraphs(body).paragraphs.slice(0, 40)) if (p.text.length < 160) candidates.push({ text: p.text, from: 'body' });
+
+  let best: { text: string; rank: number } | null = null;
+  for (const c of candidates) {
+    const text = c.text.replace(/\s+/g, ' ').trim();
+    if (!text || text.length > 200 || isUiLine(text)) continue;
+    const h = parseHeading(text);
+    if (h?.kind !== 'chapter') continue;
+    if (expected != null && h.number !== expected) continue;
+    // Named titles beat bare "Chương 6"; real headings beat the document title.
+    const rank = (h.name ? 4 : 0) + (c.from === 'heading' || c.from === 'hint' ? 2 : c.from === 'body' ? 1 : 0);
+    if (!best || rank > best.rank) best = { text, rank };
+  }
+  if (best) return best.text;
+  if (expected != null) return null;
+  const h1 = candidates.find((c) => c.from === 'heading' && c.text && c.text.length <= 200);
+  return h1?.text ?? null;
+}
+
+export function extractChapter(rawHtml: string, opts: { slug?: string | null; expected?: number | null } = {}): ExtractedChapter {
   const html = stripNoise(rawHtml);
+  const expected = opts.expected ?? null;
+  const title = chooseTitle(html, expected);
+  const novelTitle = guessNovelTitle(html, title, opts.slug ?? null);
+  const heading = title ? parseHeading(title) : null;
+  const number = heading?.kind === 'chapter' ? heading.number : expected;
+  const ctx: CleanContext = { title, novelTitle, number };
 
-  // Chapter title: <h1>/<h2> that looks like a chapter heading, else the first <h1>.
-  let title: string | null = null;
-  const heads = [...html.matchAll(/<h([1-3])\b[^>]*>([\s\S]*?)<\/h\1>/gi)].map((m) => textOf(m[2])).filter(Boolean);
-  title = heads.find((h) => parseHeading(h)?.kind === 'chapter') ?? heads[0] ?? null;
-  if (title && title.length > 200) title = null;
-
-  // Content: best scoring hinted container, else the body after the title.
+  // Content: best scoring hinted container, else the longest run of story-like text in the body.
   let best: string[] = [];
   let m: RegExpExecArray | null;
   CONTENT_HINT.lastIndex = 0;
@@ -174,13 +271,12 @@ export function extractChapter(rawHtml: string, opts: { slug?: string | null } =
     if (tagStart < 0) continue;
     const inner = innerHtmlAt(html, tagStart);
     if (!inner) continue;
-    const paras = cleanParagraphs(htmlToParagraphs(inner).paragraphs, title);
+    const paras = cleanStoryParagraphs(htmlToParagraphs(inner).paragraphs.map((p) => p.text), ctx);
     if (score(paras) > score(best)) best = paras;
   }
   if (score(best) < 200) {
     const body = /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html;
-    const all = cleanParagraphs(htmlToParagraphs(body).paragraphs, null);
-    // Longest run of story-like paragraphs (navigation and footers are short lines).
+    const all = cleanStoryParagraphs(htmlToParagraphs(body).paragraphs.map((p) => p.text), ctx);
     let runStart = 0;
     let bestRun: string[] = [];
     for (let i = 0; i <= all.length; i++) {
@@ -191,16 +287,15 @@ export function extractChapter(rawHtml: string, opts: { slug?: string | null } =
         runStart = i + 1;
       }
     }
-    if (score(bestRun) > score(best)) best = bestRun.filter((p) => !(title && p === title));
+    if (score(bestRun) > score(best)) best = bestRun;
   }
 
-  const heading = title ? parseHeading(title) : null;
   const author = metaContent(html, 'book:author') ?? metaContent(html, 'author');
   return {
     title,
-    number: heading?.kind === 'chapter' ? heading.number : null,
+    number,
     paragraphs: best,
-    novelTitle: guessNovelTitle(html, title, opts.slug ?? null),
+    novelTitle,
     author: author && author.length < 100 ? author : null,
   };
 }

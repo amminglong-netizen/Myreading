@@ -5,7 +5,7 @@
  * through a public CORS proxy (configurable). The native app fetches directly.
  */
 import { Platform } from 'react-native';
-import { chapterUrl, extractChapter, parseChapterUrl, titleFromSlug, type ExtractedChapter } from '../core/web/extract';
+import { chapterUrl, extractChapter, isSubstantial, parseChapterUrl, titleFromSlug, type ExtractedChapter } from '../core/web/extract';
 import { newId } from '../storage/db';
 import { BooksRepo, ChaptersRepo, SettingsRepo, type ChapterInput } from '../storage/repositories';
 import { useJobs, useLibrary } from '../stores';
@@ -127,8 +127,8 @@ export async function previewLink(link: string): Promise<WebPreview> {
   }
   const url = chapterUrl(parsed.template, parsed.number);
   const html = await fetchPage(url);
-  const chapter = extractChapter(html, { slug: parsed.slug });
-  if (chapter.paragraphs.length === 0) {
+  const chapter = extractChapter(html, { slug: parsed.slug, expected: parsed.number });
+  if (!isSubstantial(chapter.paragraphs)) {
     throw new WebFetchError('Đã tải được trang nhưng không tìm thấy nội dung chương (có thể là chương VIP, cần đăng nhập, hoặc trang hiển thị chữ bằng mã).', 'empty');
   }
   return {
@@ -153,8 +153,8 @@ async function fetchChapter(template: string, n: number): Promise<ExtractedChapt
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const c = extractChapter(await fetchPage(chapterUrl(template, n)));
-      if (c.paragraphs.length) return c;
+      const c = extractChapter(await fetchPage(chapterUrl(template, n)), { expected: n });
+      if (isSubstantial(c.paragraphs)) return c;
       lastError = new WebFetchError(`Chương ${n} không có nội dung (có thể là chương VIP hoặc cần đăng nhập).`, 'empty');
     } catch (e) {
       if (e instanceof WebFetchError && e.code === 'not-found') throw e;
