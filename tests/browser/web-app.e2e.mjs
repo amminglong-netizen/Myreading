@@ -239,6 +239,18 @@ await test('AI editing: key, edit the chapter (API mocked), toggle original/edit
   assert.equal(await frame().locator('p', { hasText: '✎' }).count(), 0);
 });
 
+await test('after an update (screen file missing) the app reloads itself instead of a black screen', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const p = await ctx.newPage();
+  let failed = 0;
+  await p.route(/\/_expo\/static\/js\/web\/import-[^/]+\.js/, (route) => (failed++ === 0 ? route.fulfill({ status: 404, body: 'gone' }) : route.continue()));
+  await p.goto(`${origin}/${REPO}/web/`);
+  await p.getByRole('button', { name: 'Nhập ebook' }).first().click({ timeout: 30000 });
+  await p.getByText('Thêm sách từ thiết bị').waitFor({ timeout: 30000 });
+  assert.ok(failed >= 2, 'the missing file was requested again after the automatic reload');
+  await ctx.close();
+});
+
 await test('book detail: delete with confirmation empties the library', async () => {
   await page.goto(`${origin}/${REPO}/web/`);
   await page.getByRole('button', { name: 'Chi tiết sách' }).first().click();

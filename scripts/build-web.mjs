@@ -54,9 +54,32 @@ if (existsSync(nm)) {
   walk(out);
 }
 
+// Keep the bundles of the previous build: a phone that still runs the old version (cached page)
+// can then load the screens it asks for, instead of failing on deleted files (black screen).
+const STATIC = join('_expo', 'static');
+const listFiles = (dir, rel = '') =>
+  existsSync(join(dir, rel))
+    ? readdirSync(join(dir, rel), { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? listFiles(dir, join(rel, e.name)) : [join(rel, e.name)],
+      )
+    : [];
+const historyPath = join(target, 'builds.json');
+const history = existsSync(historyPath) ? JSON.parse(readFileSync(historyPath, 'utf8')) : [];
+const previous = history[history.length - 1] ?? listFiles(join(target, STATIC));
+const kept = new Map(previous.filter((f) => existsSync(join(target, STATIC, f))).map((f) => [f, readFileSync(join(target, STATIC, f))]));
+const current = listFiles(join(out, STATIC));
+
 rmSync(target, { recursive: true, force: true });
 cpSync(out, target, { recursive: true });
 rmSync(out, { recursive: true, force: true });
+for (const [f, data] of kept) {
+  const p = join(target, STATIC, f);
+  if (!existsSync(p)) {
+    execSync(`mkdir -p "${dirname(p)}"`);
+    writeFileSync(p, data);
+  }
+}
+writeFileSync(historyPath, JSON.stringify([current]));
 
 // GitHub Pages: unknown paths (e.g. /web/reader/abc after a refresh) get 404.html → serve the app.
 writeFileSync(join(root, '404.html'), readFileSync(join(target, 'index.html'), 'utf8'));

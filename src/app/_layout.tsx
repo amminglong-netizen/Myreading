@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { View } from 'react-native';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { Platform, View } from 'react-native';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -13,6 +13,54 @@ import { useAppColors, useIsDark } from '@/ui/theme';
 import { Button, EmptyState } from '@/ui/components';
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
+
+/** A screen file of an older app version is gone after an update (web): reloading fixes it. */
+function isStaleCodeError(error: Error): boolean {
+  return /loading (chunk|module|bundle)|failed to (load|fetch)( dynamically imported)? (bundle|module|script)|importing a module script failed|requiring unknown module|unable to resolve module|load failed/i.test(
+    `${error?.name ?? ''} ${error?.message ?? ''}`,
+  );
+}
+
+function reloadWeb() {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('v', Date.now().toString(36));
+    window.location.replace(url.toString());
+  } catch {
+    window.location.reload();
+  }
+}
+
+/** Never a blank/black screen: show what failed and offer to retry or reload. */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  const c = useAppColors();
+  const stale = Platform.OS === 'web' && isStaleCodeError(error);
+  useEffect(() => {
+    if (!stale) return;
+    // Reload once automatically (guard against loops).
+    const key = 'novel-reader-reloaded-at';
+    const last = Number(sessionStorage.getItem(key) ?? 0);
+    if (Date.now() - last > 30000) {
+      sessionStorage.setItem(key, String(Date.now()));
+      reloadWeb();
+    }
+  }, [stale]);
+  return (
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <EmptyState
+        icon="alert-circle-outline"
+        title={stale ? 'Đang cập nhật bản mới…' : 'Màn hình này gặp lỗi'}
+        message={stale ? 'App vừa có bản cập nhật. Nếu màn hình không tự tải lại, bấm “Tải lại app”.' : `Chi tiết: ${error?.message ?? String(error)}`}
+        action={
+          <View style={{ gap: 10, alignSelf: 'stretch' }}>
+            {Platform.OS === 'web' ? <Button title="Tải lại app" icon="refresh" onPress={reloadWeb} /> : null}
+            <Button title="Thử lại" kind={Platform.OS === 'web' ? 'secondary' : 'primary'} onPress={retry} />
+          </View>
+        }
+      />
+    </View>
+  );
+}
 
 export default function RootLayout() {
   const c = useAppColors();

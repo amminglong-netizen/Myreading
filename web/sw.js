@@ -1,5 +1,5 @@
 /* Offline support for the web build: hashed bundles cache-first, pages network-first. */
-const CACHE = 'novel-reader-mxagdrv3';
+const CACHE = 'novel-reader-mxah0dc2';
 const SCOPE = self.registration.scope;
 
 self.addEventListener('install', (e) => {
@@ -8,7 +8,14 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
+    // Keep the previous version's cache too: an open page of the old version may still need its files.
+    caches
+      .keys()
+      .then((keys) => {
+        const old = keys.filter((k) => k.startsWith('novel-reader-') && k !== CACHE).sort();
+        return Promise.all(old.slice(0, -1).map((k) => caches.delete(k)));
+      })
+      .then(() => self.clients.claim()),
   );
 });
 
@@ -17,7 +24,8 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || !req.url.startsWith(self.location.origin)) return;
   if (req.mode === 'navigate') {
     e.respondWith(
-      fetch(req)
+      // Bypass the HTTP cache (GitHub Pages caches pages for 10 minutes) so an update is seen at once.
+      fetch(req, { cache: 'no-store' })
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put(SCOPE, copy));

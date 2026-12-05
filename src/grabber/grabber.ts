@@ -6,7 +6,7 @@
  *
  * Built by scripts/build-runtimes.mjs into public/grabber.js (served next to the web app).
  */
-import { chapterUrl, extractChapter, isSubstantial, parseChapterUrl, storyChars, titleFromSlug, type ExtractedChapter } from '../core/web/extract';
+import { chapterUrl, extractChapter, isSubstantial, parseChapterUrl, titleFromSlug, type ExtractedChapter } from '../core/web/extract';
 import { buildPackage, packageFileName, type PackageChapter } from '../core/web/package';
 
 const ID = 'novel-reader-grabber';
@@ -64,17 +64,12 @@ const substantial = (c: ExtractedChapter) => isSubstantial(c.paragraphs);
 
 interface Rendered {
   chapter: ExtractedChapter | null;
-  /** Why nothing usable was found (for the error report). */
   note: string;
-  /** The page itself opened (so the problem is the content, not the connection). */
-  opened: boolean;
-  notFound: boolean;
 }
 
 /**
- * Opens the chapter in a hidden same-origin iframe — like a normal page visit — and reads the
- * rendered page. Works when the story is filled in by JavaScript, and when the site blocks
- * script requests (fetch) but not page visits (anti-bot / Cloudflare).
+ * Fallback for pages whose story is filled in by JavaScript: open the chapter in a hidden
+ * same-origin iframe and read the rendered page.
  */
 function renderedChapter(url: string, n: number): Promise<Rendered> {
   return new Promise((resolve) => {
@@ -83,44 +78,28 @@ function renderedChapter(url: string, n: number): Promise<Rendered> {
     const started = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let loadedAt = 0;
-    let lastLen = -1;
-    let stable = 0;
-    const out: Rendered = { chapter: null, note: 'trang không mở được trong khung ẩn', opened: false, notFound: false };
+    const out: Rendered = { chapter: null, note: 'trang không có nội dung chương' };
     const finish = () => {
       clearTimeout(timer);
       frame.remove();
       resolve(out);
     };
     const poll = () => {
-      let challenge = false;
       try {
         const doc = frame.contentDocument;
         if (doc?.body && loadedAt) {
-          const html = doc.documentElement.outerHTML;
-          const c = extractChapter(html, { expected: n });
+          const c = extractChapter(doc.documentElement.outerHTML, { expected: n });
           if (substantial(c)) {
-            // Some sites add the text in several steps: wait until it stops growing.
-            const len = storyChars(c.paragraphs);
-            stable = len === lastLen ? stable + 1 : 0;
-            lastLen = len;
             out.chapter = c;
-            if (stable >= 3 || Date.now() - loadedAt > 12000) return finish();
-            timer = setTimeout(poll, 500);
-            return;
+            return finish();
           }
-          challenge = /just a moment|checking your browser|cf-chl|challenge-platform|ddos-guard/i.test(html);
-          out.notFound = !challenge && /\b404\b|không tìm thấy|not found/i.test(doc.title);
-          out.opened = !challenge;
-          out.note = challenge ? 'trang đang kiểm tra chống bot (Cloudflare)' : out.notFound ? 'trang báo không tìm thấy' : 'trang mở được nhưng không có nội dung chương';
         }
       } catch {
-        out.note = 'trang chuyển sang tên miền khác hoặc chặn khung';
+        out.note = 'trang chuyển sang tên miền khác';
         return finish();
       }
-      // Scripts get a few seconds after load (a bot check gets longer).
-      const wait = challenge ? 20000 : 7000;
-      if (Date.now() - started > 30000 || (loadedAt && Date.now() - loadedAt > wait)) return finish();
-      timer = setTimeout(poll, 500);
+      if (Date.now() - started > 15000 || (loadedAt && Date.now() - loadedAt > 5000)) return finish();
+      timer = setTimeout(poll, 400);
     };
     frame.onload = () => {
       loadedAt = Date.now();
@@ -135,8 +114,6 @@ function renderedChapter(url: string, n: number): Promise<Rendered> {
 
 type FetchResult = ExtractedChapter | 'not-found' | { empty: true; detail: string };
 
-/** How chapters are loaded: direct requests (fast) or page visits in a hidden frame (sites that block requests). */
-let mode: 'fetch' | 'frame' = 'fetch';
 const grabLog: string[] = [];
 let hadError = false;
 
@@ -144,90 +121,32 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function fetchChapter(template: string, n: number): Promise<FetchResult> {
   const url = chapterUrl(template, n);
-  const notes: string[] = [];
   let pageLoaded = false;
+  let note = '';
   for (let attempt = 0; attempt < 3; attempt++) {
-    let wait = 3000 * (attempt + 1);
-    let fetchBlocked = false;
-    if (mode === 'fetch') {
-      try {
-        const res = await fetch(url, { credentials: 'include', cache: 'no-store' });
-        if (res.status === 404 || res.status === 410) return 'not-found';
-        if (res.ok) {
-          pageLoaded = true;
-          const c = extractChapter(await res.text(), { expected: n });
-          if (substantial(c)) return c;
-          notes.push('tải được trang nhưng chưa có chữ');
-        } else {
-          fetchBlocked = true;
-          notes.push(`HTTP ${res.status}`);
-          if (res.status === 429 || res.status === 503) {
-            const after = parseInt(res.headers.get('retry-after') ?? '', 10);
-            wait = Number.isFinite(after) ? Math.min(after, 60) * 1000 : 15000 * (attempt + 1);
-          }
-        }
-      } catch (e) {
-        fetchBlocked = true;
-        notes.push(`lỗi mạng: ${e instanceof Error ? e.message : String(e)}`);
+    try {
+      const res = await fetch(url, { credentials: 'include' });
+      if (res.status === 404 || res.status === 410) return 'not-found';
+      if (res.ok) {
+        pageLoaded = true;
+        const c = extractChapter(await res.text(), { expected: n });
+        if (substantial(c)) return c;
+        // Story filled in by JavaScript → read the rendered page.
+        const r = await renderedChapter(url, n);
+        if (r.chapter) return r.chapter;
+        note = r.note;
+      } else {
+        note = `HTTP ${res.status}`;
       }
+    } catch (e) {
+      note = `lỗi mạng: ${e instanceof Error ? e.message : String(e)}`;
     }
-    const r = await renderedChapter(url, n);
-    if (r.chapter) {
-      if (fetchBlocked && mode === 'fetch') {
-        mode = 'frame';
-        grabLog.push(`Trang chặn tải trực tiếp (${notes[notes.length - 1]}) → chuyển sang mở từng trang.`);
-      }
-      return r.chapter;
-    }
-    notes.push(r.note);
-    if (mode === 'frame') {
-      // Nothing usable in the page: ask the server directly to learn why (end of novel, blocked…).
-      try {
-        const res = await fetch(url, { credentials: 'include', cache: 'no-store' });
-        if (res.status === 404 || res.status === 410) return 'not-found';
-        if (!res.ok) {
-          fetchBlocked = true;
-          notes.push(`HTTP ${res.status}`);
-        }
-      } catch {
-        // the frame result stands
-      }
-    }
-    if (r.notFound && (mode === 'frame' || pageLoaded)) return 'not-found';
-    // A page that opens while direct requests are refused is most likely an error/blocked page.
-    pageLoaded = pageLoaded || (r.opened && !fetchBlocked);
-    await sleep(wait);
+    await sleep(1000 * (attempt + 1));
   }
-  // Server answers (HTTP codes) first: they are the most telling.
-  const detail = [...new Set(notes)].sort((x, y) => Number(!x.startsWith('HTTP')) - Number(!y.startsWith('HTTP'))).join('; ');
-  grabLog.push(`Chương ${n} (${url}): ${detail}`);
+  grabLog.push(`Chương ${n} (${url}): ${note}`);
   hadError = true;
-  if (pageLoaded) return { empty: true, detail };
-  throw new Error(`Không tải được chương ${n}: ${detail}.`);
-}
-
-/**
- * Compares the current page as the site sends it with what the browser shows. If the site sends
- * only part of the chapter (the rest is added by its scripts), chapters are read as rendered pages.
- */
-async function calibrate(here: ExtractedChapter, n: number): Promise<void> {
-  if (!substantial(here)) return;
-  try {
-    const res = await fetch(location.href, { credentials: 'include', cache: 'no-store' });
-    if (!res.ok) {
-      mode = 'frame';
-      grabLog.push(`Trang chặn tải trực tiếp (HTTP ${res.status}) → mở từng trang.`);
-      return;
-    }
-    const raw = extractChapter(await res.text(), { expected: n });
-    if (!substantial(raw) || storyChars(raw.paragraphs) < storyChars(here.paragraphs) * 0.9) {
-      mode = 'frame';
-      grabLog.push(`Trang chỉ gửi ${storyChars(raw.paragraphs)}/${storyChars(here.paragraphs)} ký tự, phần còn lại do script hiện thêm → mở từng trang.`);
-    }
-  } catch (e) {
-    mode = 'frame';
-    grabLog.push(`Không tải trực tiếp được (${e instanceof Error ? e.message : String(e)}) → mở từng trang.`);
-  }
+  if (pageLoaded) return { empty: true, detail: note };
+  throw new Error(`Không tải được chương ${n}: ${note}.`);
 }
 
 function run() {
@@ -307,17 +226,14 @@ function run() {
     };
     progress.style.display = 'block';
     status.style.color = C.text;
-    status.textContent = 'Đang kiểm tra trang…';
-    // The page has finished loading by now: read it again, then check how the site sends chapters.
+    // The page has finished loading by now: read it again.
     here = extractChapter(document.documentElement.outerHTML, { slug: parsed.slug, expected: parsed.number });
-    await calibrate(here, parsed.number);
     const got: PackageChapter[] = [];
     let ended = '';
     const total = b - a + 1;
     try {
       for (let n = a; n <= b && !stop && !ended; ) {
-        // Page visits are heavier: one at a time.
-        const nums = (mode === 'fetch' ? [n, n + 1] : [n]).filter((k) => k <= b);
+        const nums = [n, n + 1, n + 2].filter((k) => k <= b);
         n += nums.length;
         const results = await Promise.all(
           nums.map((k) => (k === parsed.number && substantial(here) ? Promise.resolve<FetchResult>(here) : fetchChapter(parsed.template, k))),
@@ -335,8 +251,8 @@ function run() {
           got.push({ n: nums[i], title: r.title ?? `Chương ${nums[i]}`, paragraphs: r.paragraphs });
         }
         bar.style.width = `${Math.round((got.length / total) * 100)}%`;
-        status.textContent = `Đã lấy ${got.length}/${total} chương${mode === 'frame' ? ' (chế độ mở từng trang)' : ''} · ${got[got.length - 1]?.title ?? ''}`;
-        await sleep(mode === 'fetch' ? 500 : 800);
+        status.textContent = `Đã lấy ${got.length}/${total} chương · ${got[got.length - 1]?.title ?? ''}`;
+        await sleep(200);
       }
     } catch (e) {
       ended = `${e instanceof Error ? e.message : e} Đã dừng.`;
@@ -345,7 +261,7 @@ function run() {
     if (hadError) {
       const copyLog = button('Sao chép chi tiết lỗi (gửi cho người hỗ trợ)', false);
       copyLog.onclick = () => {
-        const report = [`Trang: ${location.href}`, `Trình duyệt: ${navigator.userAgent}`, `Chế độ: ${mode}`, ...grabLog].join('\n');
+        const report = [`Trang: ${location.href}`, `Trình duyệt: ${navigator.userAgent}`, ...grabLog].join('\n');
         navigator.clipboard?.writeText(report).then(
           () => (copyLog.textContent = 'Đã sao chép ✓'),
           () => prompt('Sao chép nội dung này:', report),

@@ -25,12 +25,34 @@
     <noscript>Cần bật JavaScript để dùng Novel Reader.</noscript>
     <div id="root"></div>
     <script>
+      // After an update the old app shell can ask for screen files that no longer exist:
+      // reload once with fresh files instead of staying on a black screen.
+      (function () {
+        var KEY = 'novel-reader-reloaded-at';
+        function reloadOnce() {
+          try {
+            var last = Number(sessionStorage.getItem(KEY) || 0);
+            if (Date.now() - last < 30000) return;
+            sessionStorage.setItem(KEY, String(Date.now()));
+          } catch (e) {}
+          var u = location.href.replace(/([?&])v=[^&]*&?/, '$1').replace(/[?&]$/, '');
+          location.replace(u + (u.indexOf('?') < 0 ? '?' : '&') + 'v=' + Date.now().toString(36));
+        }
+        window.addEventListener('error', function (e) {
+          var t = e.target;
+          if (t && t.tagName === 'SCRIPT' && /\/_expo\//.test(t.src || '')) reloadOnce();
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          var m = String((e.reason && (e.reason.message || e.reason)) || '');
+          if (/loading (chunk|module|bundle)|failed to (load|fetch).*(bundle|module|script)|importing a module script failed/i.test(m)) reloadOnce();
+        });
+      })();
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', function () {
           navigator.serviceWorker.register('/Myreading/web/sw.js', { scope: '/Myreading/web/' }).catch(function () {});
         });
       }
     </script>
-  <script src="/Myreading/web/_expo/static/js/web/__expo-metro-runtime-ed4c1cfa6193d76fc294130e42bd1916.js" defer></script><script src="/Myreading/web/_expo/static/js/web/__common-888d55985ef8e5a04be0ba6a717093e3.js" defer></script><script src="/Myreading/web/_expo/static/js/web/entry-8cf63df5fbb184668a64d19075bc5046.js" defer></script>
+  <script src="/Myreading/web/_expo/static/js/web/__expo-metro-runtime-ed4c1cfa6193d76fc294130e42bd1916.js" defer></script><script src="/Myreading/web/_expo/static/js/web/__common-781d5a4296f90fd320a73db7a3be6f5f.js" defer></script><script src="/Myreading/web/_expo/static/js/web/entry-48fcf94b80e883b7f6ff07b38741d795.js" defer></script>
 </body>
 </html>

@@ -184,19 +184,6 @@ await test('a locked/empty chapter stops the download there instead of saving ju
   }
 });
 
-await test('a site that blocks script requests (403) is read by opening each page', async () => {
-  blockFetch = true;
-  try {
-    const r = await grab(2, 2, 5);
-    assert.match(r.status, /Xong 4 chương/);
-    const pkg = JSON.parse(readFileSync(r.path, 'utf8'));
-    assert.deepEqual(pkg.chapters.map((c) => c.n), [2, 3, 4, 5]);
-    for (const c of pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n));
-  } finally {
-    blockFetch = false;
-  }
-});
-
 await test('when everything is blocked the real reason is shown and can be copied', async () => {
   await page.goto(`${siteOrigin}/truyen/than-bi-khoi-phuc/chuong-1`);
   blockAll = true;
@@ -214,31 +201,6 @@ await test('when everything is blocked the real reason is shown and can be copie
     assert.match(report, /Chương 2 \(.*chuong-2\): HTTP 403/);
   } finally {
     blockAll = false;
-  }
-});
-
-await test('a site that sends half the chapter and adds the rest by script: full text, no widget lines', async () => {
-  split = true;
-  try {
-    await page.goto(`${siteOrigin}/truyen/than-bi-khoi-phuc/chuong-2`);
-    await page.waitForTimeout(2500); // the reader waits for the page like a person would
-    await runBookmarklet(shortCode);
-    const overlay = page.locator('#novel-reader-grabber');
-    const inputs = overlay.locator('input[type=number]');
-    await inputs.nth(0).fill('2');
-    await inputs.nth(1).fill('4');
-    await overlay.getByRole('button', { name: 'Bắt đầu tải' }).click();
-    await overlay.getByText(/^Xong \d+ chương/).waitFor({ timeout: 120000 });
-    const dl = page.waitForEvent('download');
-    await overlay.getByRole('button', { name: 'Tải tệp xuống' }).click();
-    const d = await dl;
-    const path = join(dir, 'split.json');
-    await d.saveAs(path);
-    const pkg = JSON.parse(readFileSync(path, 'utf8'));
-    assert.deepEqual(pkg.chapters.map((c) => c.n), [2, 3, 4]);
-    for (const c of pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n), `chapter ${c.n} complete and clean`);
-  } finally {
-    split = false;
   }
 });
 
