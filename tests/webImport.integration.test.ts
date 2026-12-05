@@ -182,6 +182,19 @@ describe('.novel.json packages from the Safari bookmarklet', () => {
     expect(fixed.paragraphs).toEqual(story(2));
   });
 
+  it('replaces a half chapter saved earlier with the complete one', async () => {
+    const svc = require('../src/services/processing');
+    const r1 = await svc.importFiles([pkgFile('f.novel.json', 1, 3, { slug: 'truyen-c' })]);
+    const id = r1.packages[0].bookId;
+    const all = await repos.ChaptersRepo.getAllEditable(id);
+    const ch2 = all.find((c) => c.startPage === 2)!;
+    const half = [...story(2).slice(0, 4), 'Đang tải bình luận...', '⚙️ CÀI ĐẶT TRÌNH ĐỌC TTS', '1.0x'];
+    await repos.ChaptersRepo.replaceAll(id, all.map((c) => (c.id === ch2.id ? { ...c, paragraphs: half } : c)));
+    const r2 = await svc.importFiles([pkgFile('g.novel.json', 2, 2, { slug: 'truyen-c' })]);
+    expect(r2.packages[0]).toMatchObject({ added: 0, repaired: [2] });
+    expect((await repos.ChaptersRepo.getById(ch2.id))!.paragraphs).toEqual(story(2));
+  });
+
   it('rejects JSON that is not a package', async () => {
     const svc = require('../src/services/processing');
     const path = join(tmp, 'x.json');

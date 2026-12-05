@@ -12,16 +12,16 @@ Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrom
 | PDF thật end-to-end (`tests/pdf.integration.test.ts`) | `npm test` | ✅ 13/13 |
 | Ứng dụng + SQLite + dịch vụ (`tests/app.integration.test.ts`) | `npm test` | ✅ 13/13 |
 | Sao chép khoảng chương (`tests/copyRange.test.ts`) | `npm test` | ✅ 3/3 |
-| Trích nội dung trang web (`tests/webExtract.test.ts`) | `npm test` | ✅ 18/18 |
-| Nhập từ link + bản biên tập (`tests/webImport.integration.test.ts`) | `npm test` | ✅ 8/8 |
+| Trích nội dung trang web (`tests/webExtract.test.ts`) | `npm test` | ✅ 20/20 |
+| Nhập từ link + bản biên tập (`tests/webImport.integration.test.ts`) | `npm test` | ✅ 9/9 |
 | Biên tập AI, API giả lập (`tests/ai.test.ts`) | `npm test` | ✅ 7/7 |
 | Runtime đọc truyện trong Chrome (`tests/browser/reader.browser.mjs`) | `npm run test:browser` | ✅ 17/17 |
 | Bản web end-to-end trong Chrome giả lập iPhone (`tests/browser/web-app.e2e.mjs`) | `node tests/browser/web-app.e2e.mjs` | ✅ 16/16 |
-| Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 9/9 |
+| Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 10/10 |
 | Đóng gói Metro → Hermes bytecode iOS + Android | `npx expo export -p ios -p android` | ✅ iOS 9,4 MB · Android 9,6 MB |
 | expo-doctor | `npx expo-doctor` | 18/20 (2 mục cần mạng tới exp.host, không phải lỗi dự án) |
 
-**Tổng: 158 test tự động (116 Jest + 17 runtime đọc + 16 end-to-end bản web + 9 end-to-end dấu trang Lấy truyện), tất cả đạt.**
+**Tổng: 162 test tự động (119 Jest + 17 runtime đọc + 16 end-to-end bản web + 10 end-to-end dấu trang Lấy truyện), tất cả đạt.**
 
 Bản web được kiểm tra đúng như GitHub Pages phục vụ (đường dẫn `/Myreading/`, trang 404 dự phòng): mở trang gốc → thư viện trống,
 nhập PDF qua hộp chọn tệp, xử lý, mở sách, chạm cạnh lật trang, mục lục, chuyển cuộn dọc, tải lại trang vẫn đúng vị trí,
@@ -42,6 +42,11 @@ trang rỗng thì thử lại chậm hơn và đọc trang đã hiển thị, v�
 Đợt 5 (05/12): báo “lỗi mạng” liên tục trên xtruyen.vn (không truy cập được trang này từ môi trường build để kiểm tra trực tiếp). Đã thêm: khi trang chặn tải trực tiếp (HTTP 403/429/503 hoặc lỗi mạng)
 công cụ mở từng chương trong khung ẩn như một lượt xem trang bình thường và tự chuyển sang chế độ này; tôn trọng Retry-After; báo đúng mã lỗi và có nút sao chép chi tiết lỗi.
 Test e2e: trang trả 403 cho yêu cầu script (vẫn lấy đủ chương), trang chặn hết (hiện “HTTP 403” và báo cáo sao chép được).
+
+Đợt 6 (05/12): chỉ lấy được nửa chương, nửa sau là chữ của trình đọc TTS/bình luận (“Đang tải bình luận…”, “⚙️ CÀI ĐẶT TRÌNH ĐỌC TTS”, “1.0x”…).
+Đã sửa: trước khi tải, so sánh trang do máy chủ gửi với trang trình duyệt hiển thị — nếu máy chủ chỉ gửi một phần, đọc mọi chương dưới dạng trang đã hiển thị và chờ đến khi chữ ngừng tăng;
+bỏ các khối tiện ích theo tên lớp (bình luận, TTS, cài đặt, quảng cáo…), dòng “Đang tải…”, dòng mở đầu bằng biểu tượng cảm xúc, phần đuôi rác; khi nhập gói, chương đã lưu bị thiếu được thay bằng bản đầy đủ hơn.
+Test e2e: trang gửi nửa chương + script thêm phần còn lại theo từng bước + khối TTS → gói chứa đủ chương, sạch.
 
 Đợt 3 (01/12): nhập từ link (8 test trích nội dung + 5 test tích hợp với website giả lập: proxy lỗi → proxy khác, dừng ở chương cuối, tải thêm, proxy riêng, huỷ bản biên tập khi sửa chương), biên tập AI (7 test: header gọi API từ trình duyệt, giữ thứ tự đoạn, lỗi khoá/hết tiền, tự thử lại khi quá tải), và 2 test end-to-end trên bản web (nhập link → đọc; nhập khoá → biên tập → bật/tắt bản gốc).
 

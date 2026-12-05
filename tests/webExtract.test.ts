@@ -51,7 +51,7 @@ describe('chapter extraction', () => {
   it('handles nested elements of the same tag inside the container', () => {
     const html = page(`<div class="content"><div class="ads">Quảng cáo</div>${[1, 2].map((i) => `<div>${para(i)}</div>`).join('')}</div><div>${'x'.repeat(10)}</div>`);
     const c = extractChapter(html);
-    expect(c.paragraphs).toEqual(['Quảng cáo', para(1), para(2)]);
+    expect(c.paragraphs).toEqual([para(1), para(2)]); // the .ads block is a widget
   });
   it('falls back to the longest run of story text when no container is recognised', () => {
     const html = page(`<main><section>${[1, 2, 3, 4].map((i) => `<p>${para(i)}</p>`).join('')}</section></main>`);
@@ -149,5 +149,25 @@ describe('xtruyen-style links', () => {
     const c = extractChapter(html, { expected: 2 });
     expect(c.title).toBe('Chương 2: Khởi đầu');
     expect(c.paragraphs).toEqual([1, 2, 3, 4, 5, 6].map(para));
+  });
+});
+
+describe('reader widgets inside the content (xtruyen screenshot)', () => {
+  const TITLE = 'Chương 6: Ngoại môn viện, thiên kiêu cùng cạnh tranh';
+  const widgetText = [
+    'Đang tải bình luận...', 'Đang tải danh sách chương...', `${TITLE} ⏳ Đang khởi tạo trình đọc...`, '⚙️ CÀI ĐẶT TRÌNH ĐỌC TTS', 'AI',
+    '⚡ Tốc độ đọc:', '1.0x', '⏱️ Hẹn giờ tắt:', '⏭️ Tự chuyển chương', '🔇 iPhone: Vui lòng không gạt cần gạt sang chế độ im lặng.',
+    '⚡ Thiết bị cần đủ mạnh để xử lý giọng đọc mượt mà.', '🎙️ Chọn giọng đọc', 'Đang tải giọng đọc...',
+  ];
+  it('drops loading placeholders and TTS settings left in the text', () => {
+    const story = [1, 2, 3, 4, 5].map(para);
+    expect(cleanStoryParagraphs([...story, ...widgetText], { title: TITLE, number: 6 })).toEqual(story);
+  });
+  it('removes widget elements (comments, TTS player) by their class names', () => {
+    const story = Array.from({ length: 6 }, (_, i) => `<p>${para(i + 1)}</p>`).join('');
+    const html = `<html><body><h1>${TITLE}</h1><div class="chapter-content">${story}
+      <div id="tts-player"><div class="tts-settings"><p>Tốc độ đọc:</p><p>Giọng đọc của hệ thống rất tự nhiên và dễ nghe, phù hợp nghe truyện lâu.</p></div></div>
+      <div class="comments-area"><p>Bình luận rất dài của một độc giả nào đó về chương truyện này, không phải nội dung truyện.</p></div></div></body></html>`;
+    expect(extractChapter(html, { expected: 6 }).paragraphs).toEqual([1, 2, 3, 4, 5, 6].map(para));
   });
 });

@@ -57,10 +57,38 @@ export function chapterUrl(template: string, n: number): string {
 
 // ---------- HTML helpers ----------
 
+/** Class/id tokens of page widgets that are never story text (comments, TTS player, settings…). */
+const WIDGET_TOKEN =
+  /^(?:.*[-_])?(?:comments?|binh-?luan|disqus|tts|audio|player|speech|voice|settings?|config|toolbar|modal|popup|dialog|share|sharing|rating|ads?|adsbygoogle|advert\w*|banner|sidebar|footer|breadcrumbs?|related|recommend\w*|navbar|pagination|chapter-?list|list-?chapters?)(?:[-_].*)?$/i;
+
+/** Removes whole elements whose class or id marks them as page widgets (balanced, nested-safe). */
+function removeWidgets(html: string): string {
+  const re = /<([a-zA-Z][\w-]*)\b[^>]*\b(?:class|id)\s*=\s*["']([^"']*)["'][^>]*>/g;
+  let out = '';
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    const tag = m[1].toLowerCase();
+    if (tag === 'body' || tag === 'html' || tag === 'main' || tag === 'article') continue;
+    if (!m[2].split(/\s+/).some((t) => t && WIDGET_TOKEN.test(t))) continue;
+    const inner = innerHtmlAt(html, m.index);
+    if (inner === null) continue;
+    const innerStart = m.index + m[0].length;
+    const close = html.indexOf('>', innerStart + inner.length);
+    const end = close < 0 ? html.length : close + 1;
+    out += html.slice(last, m.index);
+    last = end;
+    re.lastIndex = end;
+  }
+  return out + html.slice(last);
+}
+
 function stripNoise(html: string): string {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(script|style|noscript|svg|iframe|template|form|select|button)\b[\s\S]*?<\/\1>/gi, '');
+  return removeWidgets(
+    html
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<(script|style|noscript|svg|iframe|template|form|select|button|audio|video|dialog)\b[\s\S]*?<\/\1>/gi, ''),
+  );
 }
 
 function textOf(fragment: string): string {
@@ -111,8 +139,24 @@ const UI_PHRASES = [
   'đánh dấu', 'tải app', 'trang chủ', 'đăng nhập', 'đăng ký', 'theo dõi', 'đề cử', 'tặng quà', 'nghe truyện',
   'tự động cuộn', 'lên đầu trang', 'ẩn quảng cáo', 'quay lại', 'chia sẻ', 'yêu thích', 'đọc tiếp', 'đóng', 'mặc định',
   'previous chapter', 'next chapter', 'previous', 'next', 'table of contents', 'chapter list', 'settings',
-  'background', 'font size', 'font', 'line height', 'prev',
+  'background', 'font size', 'font', 'line height', 'prev', 'tốc độ đọc', 'hẹn giờ tắt', 'hẹn giờ', 'tự chuyển chương',
+  'chọn giọng đọc', 'giọng đọc', 'cài đặt trình đọc', 'trình đọc', 'tts', 'phát', 'tạm dừng', 'dừng đọc',
 ];
+/** Placeholders shown while a page widget loads ("Đang tải bình luận…", "⏳ Đang khởi tạo trình đọc…"). */
+const LOADING_LINE = /(^|\s)đang (tải|khởi tạo|xử lý|chuẩn bị|kết nối)\b[^.!?]*(\.\.\.|…)\s*$|⏳|^loading\b/i;
+const EMOJI_START = /^\p{Extended_Pictographic}/u;
+
+/** Lines that are part of a page widget: UI words, loading placeholders, emoji-led labels. */
+function isWidgetLine(s: string): boolean {
+  if (LOADING_LINE.test(s)) return true;
+  if (EMOJI_START.test(s) && s.length < 160) return true;
+  return false;
+}
+
+/** Short leftovers of a widget block at the end of the content ("1.0x", "AI", "Bật"). */
+function isTailJunk(s: string): boolean {
+  return isUiLine(s) || isWidgetLine(s) || (s.length < 20 && !/[.!?…”"」』)]$/.test(s));
+}
 const UI_RE = new RegExp(UI_PHRASES.map((p) => p.replace(/\s+/g, '\\s+')).join('|'), 'giu');
 const META_LINE = /^(tác giả|thể loại|nguồn|trạng thái|lượt xem|lượt đọc|người mua|cập nhật|đăng lúc|số chữ|converter|dịch giả|editor|nhóm dịch)\s*[:：]/i;
 
@@ -143,7 +187,7 @@ export function cleanStoryParagraphs(paragraphs: string[], ctx: CleanContext = {
   const out: string[] = [];
   for (const raw of paragraphs) {
     const s = raw.trim();
-    if (!s || isUiLine(s)) continue;
+    if (!s || isUiLine(s) || isWidgetLine(s)) continue;
     if (s.length < 250) {
       const k = key(s);
       if (!k) continue;
@@ -158,6 +202,8 @@ export function cleanStoryParagraphs(paragraphs: string[], ctx: CleanContext = {
     }
     out.push(s);
   }
+  // Leftovers of widget blocks after the story.
+  while (out.length && isTailJunk(out[out.length - 1])) out.pop();
   return out;
 }
 

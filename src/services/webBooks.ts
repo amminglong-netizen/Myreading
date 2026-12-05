@@ -4,7 +4,7 @@
  */
 import { parseHeading } from '../core/chapters/patterns';
 import type { WebPackage } from '../core/web/package';
-import { cleanStoryParagraphs, isSubstantial, type ExtractedChapter } from '../core/web/extract';
+import { cleanStoryParagraphs, isSubstantial, storyChars, type ExtractedChapter } from '../core/web/extract';
 import { newId } from '../storage/db';
 import { BooksRepo, ChaptersRepo, type ChapterInput } from '../storage/repositories';
 import { useLibrary } from '../stores';
@@ -105,10 +105,11 @@ export async function importWebPackage(pkg: WebPackage): Promise<PackageImportRe
       if (n != null) {
         seen.add(n);
         const fresh = incoming.get(n);
-        if (fresh && !isSubstantial(ch.paragraphs)) {
+        const cleaned = cleanStoryParagraphs(ch.paragraphs, { title: ch.title, novelTitle, number: n });
+        // Replace when the saved copy is junk, or the new one is clearly more complete (half chapters).
+        if (fresh && (!isSubstantial(cleaned) || storyChars(fresh.paragraphs) > storyChars(cleaned) * 1.1)) {
           next = { ...fresh, id: ch.id, readAt: ch.readAt };
         } else {
-          const cleaned = cleanStoryParagraphs(ch.paragraphs, { title: ch.title, novelTitle, number: n });
           if (cleaned.length !== ch.paragraphs.length && isSubstantial(cleaned)) next = { ...next, paragraphs: cleaned };
           if (fresh && bareTitle(ch.title) && !bareTitle(fresh.title)) {
             next = { ...next, title: fresh.title, name: fresh.name, number: fresh.number, volume: fresh.volume };

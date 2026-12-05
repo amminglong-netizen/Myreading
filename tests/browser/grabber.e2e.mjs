@@ -47,12 +47,22 @@ let requests = 0;
 let vip = 0; // a locked chapter: page loads but never has story text
 let blockFetch = false; // anti-bot: script requests get 403, page visits work
 let blockAll = false;
+let split = false; // the site sends half the chapter; its script adds the rest (and a TTS widget)
 const hits = new Map();
 // Looks like the site in the user's screenshot: breadcrumb with (double-encoded) &rsaquo;, reader
 // toolbar, the novel title in capitals and the chapter title repeated inside the content.
 function chapterPage(n, withStory) {
   const title = `Chương ${n}: Ma Vật ${n}`;
   const story = withStory ? `<p>${title}</p>${paras(n).map((p) => `<p>${p}</p>`).join('')}` : '';
+  if (split && withStory) {
+    const all = [title, ...paras(n)].map((p) => `<p>${p}</p>`);
+    const first = all.slice(0, 4).join('');
+    const rest = all.slice(4);
+    const widget = '<p>Đang tải bình luận...</p><p>⚙️ CÀI ĐẶT TRÌNH ĐỌC TTS</p><p>⚡ Tốc độ đọc:</p><p>1.0x</p><p>🔇 iPhone: Vui lòng không gạt cần gạt sang chế độ im lặng.</p>';
+    const body = `<div class="chapter-c" id="chapter-content">${first}<span id="more"></span>${widget}</div>
+      <script>var rest=${JSON.stringify(rest)};var i=0;(function add(){if(i<rest.length){document.getElementById('more').insertAdjacentHTML('beforebegin',rest[i++]);setTimeout(add,400)}})();</script>`;
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title} - ${NOVEL}</title></head><body><h1>${title}</h1>${body}</body></html>`;
+  }
   const content =
     n === 7 && withStory // rendered client-side
       ? `<div class="chapter-c" id="chapter-content"></div><script>setTimeout(function(){document.getElementById('chapter-content').innerHTML=${JSON.stringify(story)}},300)</script>`
@@ -204,6 +214,31 @@ await test('when everything is blocked the real reason is shown and can be copie
     assert.match(report, /Chương 2 \(.*chuong-2\): HTTP 403/);
   } finally {
     blockAll = false;
+  }
+});
+
+await test('a site that sends half the chapter and adds the rest by script: full text, no widget lines', async () => {
+  split = true;
+  try {
+    await page.goto(`${siteOrigin}/truyen/than-bi-khoi-phuc/chuong-2`);
+    await page.waitForTimeout(2500); // the reader waits for the page like a person would
+    await runBookmarklet(shortCode);
+    const overlay = page.locator('#novel-reader-grabber');
+    const inputs = overlay.locator('input[type=number]');
+    await inputs.nth(0).fill('2');
+    await inputs.nth(1).fill('4');
+    await overlay.getByRole('button', { name: 'Bắt đầu tải' }).click();
+    await overlay.getByText(/^Xong \d+ chương/).waitFor({ timeout: 120000 });
+    const dl = page.waitForEvent('download');
+    await overlay.getByRole('button', { name: 'Tải tệp xuống' }).click();
+    const d = await dl;
+    const path = join(dir, 'split.json');
+    await d.saveAs(path);
+    const pkg = JSON.parse(readFileSync(path, 'utf8'));
+    assert.deepEqual(pkg.chapters.map((c) => c.n), [2, 3, 4]);
+    for (const c of pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n), `chapter ${c.n} complete and clean`);
+  } finally {
+    split = false;
   }
 });
 
