@@ -15,6 +15,12 @@ export interface ChapterUrl {
   /** Novel page (URL before the chapter segment), when recognisable. */
   novelUrl: string | null;
   slug: string | null;
+  /**
+   * The chapter's own title is part of the link (…/chuong-2-ten-chuong). Then links of other
+   * chapters cannot be guessed: follow each page's "next chapter" link instead. The template
+   * drops the title part (stable key for the novel).
+   */
+  titled: boolean;
 }
 
 const CHAPTER_SEGMENT = /([/_-])(chuong|chapter|chap|ch|c)([-_]?)(\d{1,6})(?=[/._?#-]|$)/i;
@@ -40,7 +46,9 @@ export function parseChapterUrl(input: string): ChapterUrl | null {
   if (!m || m.index === undefined) return null;
   const number = parseInt(m[4], 10);
   const before = u.pathname.slice(0, m.index);
-  const after = u.pathname.slice(m.index + m[0].length);
+  let after = u.pathname.slice(m.index + m[0].length);
+  const titled = /^-[\p{L}]/u.test(after) || /^-\d*[\p{L}]/u.test(after);
+  if (titled) after = after.replace(/^-[^/?#.]*/, '');
   const template = `${u.origin}${before}${m[1]}${m[2]}${m[3]}{n}${after}${u.search}`;
   const slugMatch = /\/([^/]+)\/?$/.exec(before);
   return {
@@ -48,6 +56,7 @@ export function parseChapterUrl(input: string): ChapterUrl | null {
     number,
     novelUrl: before.length > 1 ? `${u.origin}${before}` : null,
     slug: slugMatch ? slugMatch[1] : null,
+    titled,
   };
 }
 
@@ -229,6 +238,37 @@ export interface ExtractedChapter {
   paragraphs: string[];
   novelTitle: string | null;
   author: string | null;
+  /** Link of the next chapter found on the page (needs `url` in the options). */
+  nextUrl: string | null;
+}
+
+const NEXT_TEXT = /^(?:chương\s*(?:sau|tiếp(?:\s*theo)?|kế(?:\s*tiếp)?)|tiếp(?:\s*theo)?|next(?:\s*chapter)?|sau)\s*[›»>→]*$|^[›»→]$/i;
+
+/** Finds the "next chapter" link: a link to chapter n+1 of the same novel, else a "Chương sau" link. */
+export function findNextUrl(rawHtml: string, pageUrl: string, current: number | null): string | null {
+  const page = parseChapterUrl(pageUrl);
+  if (!page) return null;
+  const want = (current ?? page.number) + 1;
+  let byText: string | null = null;
+  for (const m of rawHtml.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const href = /\bhref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[1]);
+    const raw = href ? decodeEntities(href[2] ?? href[3] ?? href[4] ?? '') : '';
+    if (!raw || /^(javascript:|#|mailto:)/i.test(raw)) continue;
+    let abs: string;
+    try {
+      abs = new URL(raw, pageUrl).toString();
+    } catch {
+      continue;
+    }
+    const target = parseChapterUrl(abs);
+    if (!target || target.novelUrl !== page.novelUrl) continue;
+    if (target.number === want) return abs;
+    if (!byText && target.number > (current ?? page.number)) {
+      const text = textOf(m[2]);
+      if (NEXT_TEXT.test(text) || /\brel\s*=\s*["']?next/i.test(m[1]) || /\b(?:class|id)\s*=\s*["'][^"']*\bnext/i.test(m[1])) byText = abs;
+    }
+  }
+  return byText;
 }
 
 function guessNovelTitle(html: string, chapterTitle: string | null, slug: string | null): string | null {
@@ -299,7 +339,7 @@ function chooseTitle(html: string, expected: number | null): string | null {
   return h1?.text ?? null;
 }
 
-export function extractChapter(rawHtml: string, opts: { slug?: string | null; expected?: number | null } = {}): ExtractedChapter {
+export function extractChapter(rawHtml: string, opts: { slug?: string | null; expected?: number | null; url?: string | null } = {}): ExtractedChapter {
   const html = stripNoise(rawHtml);
   const expected = opts.expected ?? null;
   const title = chooseTitle(html, expected);
@@ -343,6 +383,7 @@ export function extractChapter(rawHtml: string, opts: { slug?: string | null; ex
     paragraphs: best,
     novelTitle,
     author: author && author.length < 100 ? author : null,
+    nextUrl: opts.url ? findNextUrl(rawHtml, opts.url, number) : null,
   };
 }
 

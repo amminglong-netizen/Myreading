@@ -88,7 +88,7 @@ function renderedChapter(url: string, n: number): Promise<Rendered> {
       try {
         const doc = frame.contentDocument;
         if (doc?.body && loadedAt) {
-          const c = extractChapter(doc.documentElement.outerHTML, { expected: n });
+          const c = extractChapter(doc.documentElement.outerHTML, { expected: n, url });
           if (substantial(c)) {
             out.chapter = c;
             return finish();
@@ -119,8 +119,7 @@ let hadError = false;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function fetchChapter(template: string, n: number): Promise<FetchResult> {
-  const url = chapterUrl(template, n);
+async function fetchChapter(url: string, n: number): Promise<FetchResult> {
   let pageLoaded = false;
   let note = '';
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -129,7 +128,7 @@ async function fetchChapter(template: string, n: number): Promise<FetchResult> {
       if (res.status === 404 || res.status === 410) return 'not-found';
       if (res.ok) {
         pageLoaded = true;
-        const c = extractChapter(await res.text(), { expected: n });
+        const c = extractChapter(await res.text(), { expected: n, url });
         if (substantial(c)) return c;
         // Story filled in by JavaScript → read the rendered page.
         const r = await renderedChapter(url, n);
@@ -156,7 +155,7 @@ function run() {
     alert('Novel Reader: hãy mở một trang CHƯƠNG truyện (link dạng …/chuong-123) rồi bấm lại dấu trang “Lấy truyện”.');
     return;
   }
-  let here = extractChapter(document.documentElement.outerHTML, { slug: parsed.slug, expected: parsed.number });
+  let here = extractChapter(document.documentElement.outerHTML, { slug: parsed.slug, expected: parsed.number, url: location.href });
   const novelTitle = here.novelTitle ?? titleFromSlug(parsed.slug);
 
   const overlay = el('div', {
@@ -227,32 +226,63 @@ function run() {
     progress.style.display = 'block';
     status.style.color = C.text;
     // The page has finished loading by now: read it again.
-    here = extractChapter(document.documentElement.outerHTML, { slug: parsed.slug, expected: parsed.number });
+    here = extractChapter(document.documentElement.outerHTML, { slug: parsed.slug, expected: parsed.number, url: location.href });
     const got: PackageChapter[] = [];
     let ended = '';
     const total = b - a + 1;
+    let lastNext: { n: number; url: string } | null = null;
     try {
-      for (let n = a; n <= b && !stop && !ended; ) {
-        const nums = [n, n + 1, n + 2].filter((k) => k <= b);
-        n += nums.length;
-        const results = await Promise.all(
-          nums.map((k) => (k === parsed.number && substantial(here) ? Promise.resolve<FetchResult>(here) : fetchChapter(parsed.template, k))),
-        );
-        for (let i = 0; i < results.length; i++) {
-          const r = results[i];
-          if (r === 'not-found') {
-            ended = `Hết chương ở ${nums[i] - 1}.`;
-            break;
-          }
-          if ('empty' in r) {
-            ended = `Chương ${nums[i]} không lấy được nội dung (${r.detail}) — đã dừng ở đây. Lần sau bấm lại từ chương ${nums[i]}.`;
-            break;
-          }
-          got.push({ n: nums[i], title: r.title ?? `Chương ${nums[i]}`, paragraphs: r.paragraphs });
+      const progressText = () => `Đã lấy ${got.length}/${total} chương · ${got[got.length - 1]?.title ?? ''}`;
+      const accept = (n: number, r: FetchResult): boolean => {
+        if (r === 'not-found') {
+          ended = `Hết chương ở ${n - 1}.`;
+          return false;
         }
-        bar.style.width = `${Math.round((got.length / total) * 100)}%`;
-        status.textContent = `Đã lấy ${got.length}/${total} chương · ${got[got.length - 1]?.title ?? ''}`;
-        await sleep(200);
+        if ('empty' in r) {
+          ended = `Chương ${n} không lấy được nội dung (${r.detail}) — đã dừng ở đây. Lần sau bấm lại từ chương ${n}.`;
+          return false;
+        }
+        if (n >= a) {
+          got.push({ n, title: r.title ?? `Chương ${n}`, paragraphs: r.paragraphs });
+          lastNext = r.nextUrl ? { n: parseChapterUrl(r.nextUrl)?.number ?? n + 1, url: r.nextUrl } : null;
+        }
+        return true;
+      };
+      if (!parsed.titled) {
+        // Links like …/chuong-123: fetch 3 chapters at a time.
+        for (let n = a; n <= b && !stop && !ended; ) {
+          const nums = [n, n + 1, n + 2].filter((k) => k <= b);
+          n += nums.length;
+          const results = await Promise.all(
+            nums.map((k) => (k === parsed.number && substantial(here) ? Promise.resolve<FetchResult>(here) : fetchChapter(chapterUrl(parsed.template, k), k))),
+          );
+          for (let i = 0; i < results.length; i++) if (!accept(nums[i], results[i])) break;
+          bar.style.width = `${Math.round((got.length / total) * 100)}%`;
+          status.textContent = progressText();
+          await sleep(200);
+        }
+      } else if (a < parsed.number) {
+        ended = `Trang này có tên chương trong link nên phải bắt đầu từ chương đang mở. Hãy mở chương ${a} rồi bấm lại.`;
+      } else {
+        // Links like …/chuong-2-ten-chuong: follow each page's "next chapter" link.
+        let n = parsed.number;
+        let url: string = location.href;
+        let first: ExtractedChapter | null = substantial(here) ? here : null;
+        while (!stop && n <= b) {
+          const r: FetchResult = first ?? (await fetchChapter(url, n));
+          first = null;
+          if (!accept(n, r)) break;
+          bar.style.width = `${Math.round((got.length / total) * 100)}%`;
+          status.textContent = n < a ? `Đang đi tới chương ${a}… (chương ${n})` : progressText();
+          const next = (r as ExtractedChapter).nextUrl;
+          if (!next) {
+            if (n < b) ended = `Không thấy nút “Chương sau” ở chương ${n} — có thể đã hết truyện.`;
+            break;
+          }
+          n = parseChapterUrl(next)?.number ?? n + 1;
+          url = next;
+          await sleep(100);
+        }
       }
     } catch (e) {
       ended = `${e instanceof Error ? e.message : e} Đã dừng.`;
@@ -281,6 +311,7 @@ function run() {
       source: parsed.template,
       host: location.hostname,
       chapters: got,
+      next: lastNext,
     });
     const name = packageFileName(pkg, parsed.slug);
     const blob = new Blob([JSON.stringify(pkg)], { type: 'application/json' });

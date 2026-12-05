@@ -6,7 +6,7 @@ import { parseHeading } from '../core/chapters/patterns';
 import type { WebPackage } from '../core/web/package';
 import { cleanStoryParagraphs, isSubstantial, storyChars, type ExtractedChapter } from '../core/web/extract';
 import { newId } from '../storage/db';
-import { BooksRepo, ChaptersRepo, type ChapterInput } from '../storage/repositories';
+import { BooksRepo, ChaptersRepo, SettingsRepo, type ChapterInput } from '../storage/repositories';
 import { useLibrary } from '../stores';
 
 export function toInput(n: number, c: ExtractedChapter): ChapterInput {
@@ -31,6 +31,12 @@ export async function lastSourceNumber(bookId: string): Promise<number | null> {
   return last ? (last.startPage ?? last.number ?? null) : null;
 }
 
+
+/** Real link of the next chapter to read on the site (saved from the last package), if known. */
+export async function getNextLink(bookId: string): Promise<{ n: number; url: string } | null> {
+  const v = await SettingsRepo.get<{ n: number; url: string } | { n: null; url: null }>(`webnext:${bookId}`, { n: null, url: null });
+  return v.url && v.n != null ? { n: v.n, url: v.url } : null;
+}
 
 export interface PackageImportResult {
   bookId: string;
@@ -69,7 +75,7 @@ export async function importWebPackage(pkg: WebPackage): Promise<PackageImportRe
       skipped.push(c.n);
       continue;
     }
-    if (!incoming.has(c.n)) incoming.set(c.n, toInput(c.n, { title: c.title, number: null, paragraphs, novelTitle: null, author: null }));
+    if (!incoming.has(c.n)) incoming.set(c.n, toInput(c.n, { title: c.title, number: null, paragraphs, novelTitle: null, author: null, nextUrl: null }));
   }
 
   let bookId = existing?.id ?? null;
@@ -139,6 +145,10 @@ export async function importWebPackage(pkg: WebPackage): Promise<PackageImportRe
     added.push(...tail);
   }
   if (added.length || repaired.length) await BooksRepo.update(bookId, { status: 'ready', error: null });
+  if (pkg.next) {
+    const prev = await getNextLink(bookId);
+    if (!prev || pkg.next.n >= prev.n) await SettingsRepo.set(`webnext:${bookId}`, pkg.next);
+  }
   await useLibrary.getState().reload();
   added.sort((a, b) => a - b);
   return {

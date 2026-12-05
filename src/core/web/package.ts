@@ -22,6 +22,8 @@ export interface WebPackage {
   host: string;
   createdAt: number;
   chapters: PackageChapter[];
+  /** Real link of the chapter after the last one (sites whose links carry the chapter title). */
+  next?: { n: number; url: string } | null;
 }
 
 export function buildPackage(p: Omit<WebPackage, 'type' | 'version' | 'createdAt'>): WebPackage {
@@ -55,6 +57,7 @@ export function parsePackage(text: string): WebPackage {
     host: d.host ?? '',
     createdAt: d.createdAt ?? Date.now(),
     chapters,
+    next: d.next && Number.isFinite(d.next.n) && typeof d.next.url === 'string' && /^https?:\/\//.test(d.next.url) ? { n: d.next.n, url: d.next.url } : null,
   };
 }
 

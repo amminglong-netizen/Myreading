@@ -1,4 +1,4 @@
-import { chapterUrl, cleanStoryParagraphs, extractChapter, innerHtmlAt, isSubstantial, normalizeUrl, parseChapterUrl, titleFromSlug } from '../src/core/web/extract';
+import { chapterUrl, cleanStoryParagraphs, extractChapter, findNextUrl, innerHtmlAt, isSubstantial, normalizeUrl, parseChapterUrl, titleFromSlug } from '../src/core/web/extract';
 import { decodeEntities } from '../src/core/formats/html';
 import { buildPackage, newChapters, packageFileName, parsePackage } from '../src/core/web/package';
 
@@ -169,5 +169,25 @@ describe('reader widgets inside the content (xtruyen screenshot)', () => {
       <div id="tts-player"><div class="tts-settings"><p>Tốc độ đọc:</p><p>Giọng đọc của hệ thống rất tự nhiên và dễ nghe, phù hợp nghe truyện lâu.</p></div></div>
       <div class="comments-area"><p>Bình luận rất dài của một độc giả nào đó về chương truyện này, không phải nội dung truyện.</p></div></div></body></html>`;
     expect(extractChapter(html, { expected: 6 }).paragraphs).toEqual([1, 2, 3, 4, 5, 6].map(para));
+  });
+});
+
+describe('links with the chapter title (apptruyenchu.app)', () => {
+  const base = 'https://apptruyenchu.app/truyen/doc-quyen-dich-ta-dua-vao-thien-phu-tranh-hung-de-cau-dao-truong-sinh';
+  it('recognises the title part and keeps a stable template without it', () => {
+    const p = parseChapterUrl(`${base}/chuong-1-ky-nang-tranh-hung`)!;
+    expect(p).toMatchObject({ number: 1, titled: true, template: `${base}/chuong-{n}` });
+    expect(parseChapterUrl(`${base}/chuong-57-mot-ten-khac/`)!.template).toBe(`${base}/chuong-{n}/`);
+    expect(parseChapterUrl('https://metruyenchu.co/truyen/x/chuong-402')!.titled).toBe(false);
+    expect(parseChapterUrl('https://site.vn/truyen/x/chuong-12.html')!.titled).toBe(false);
+  });
+  it('finds the next chapter link (by number, else by "Chương sau")', () => {
+    const page = `${base}/chuong-1-ky-nang-tranh-hung`;
+    const html = `<a href="/truyen/khac/chuong-2-x">Truyện khác</a><a href="${base}/chuong-0-gioi-thieu">Chương trước</a>
+      <a class="btn" href="/truyen/doc-quyen-dich-ta-dua-vao-thien-phu-tranh-hung-de-cau-dao-truong-sinh/chuong-2-ngoai-mon-vien">Chương sau ›</a>`;
+    expect(findNextUrl(html, page, 1)).toBe(`${base}/chuong-2-ngoai-mon-vien`);
+    const byText = `<a rel="next" href="${base}/chuong-5-nhay-chuong">Tiếp</a>`;
+    expect(findNextUrl(byText, page, 1)).toBe(`${base}/chuong-5-nhay-chuong`);
+    expect(findNextUrl('<a href="/">Trang chủ</a>', page, 1)).toBeNull();
   });
 });

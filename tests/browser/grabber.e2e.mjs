@@ -73,8 +73,23 @@ function chapterPage(n, withStory) {
     <h2 class="truyen-title">${NOVEL.toUpperCase()}</h2>${n === 4 ? '' : `<h1 class="chapter-title">${title}</h1>`}
     ${content}<div><a>&lsaquo;Chương trước</a></div><div><a>Chương tiếp &rsaquo;</a></div></body></html>`;
 }
+// apptruyenchu.app style: every chapter link carries its own title; a wrong link → HTTP 500.
+const TITLED = ['', 'ky-nang-tranh-hung', 'ngoai-mon-vien', 'thien-kieu-canh-tranh', 'ket-thuc-quyen-mot'];
+function titledPage(n) {
+  const title = `Chương ${n}: Tên riêng ${n}`;
+  const next = n + 1 < TITLED.length ? `<a class="next" href="/truyen/titled-demo/chuong-${n + 1}-${TITLED[n + 1]}">Chương sau</a>` : '';
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title} - Truyện Có Tên</title></head><body>
+    <h1>${title}</h1><div id="chapter-content">${paras(n).map((p) => `<p>${p}</p>`).join('')}</div>
+    <a href="/truyen/titled-demo/chuong-${n - 1}-${TITLED[n - 1] ?? ''}">Chương trước</a>${next}</body></html>`;
+}
 const site = createServer((req, res) => {
   requests++;
+  const t = /^\/truyen\/titled-demo\/chuong-(\d+)-([a-z-]+)$/.exec(req.url.split('?')[0]);
+  if (t) {
+    const n = parseInt(t[1], 10);
+    if (TITLED[n] !== t[2]) return res.writeHead(500, { 'content-type': 'text/html' }).end('<h1>Server Error</h1>');
+    return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(titledPage(n));
+  }
   const m = /^\/truyen\/than-bi-khoi-phuc\/chuong-(\d+)$/.exec(req.url.split('?')[0]);
   const n = m ? parseInt(m[1], 10) : 0;
   if (!m || n < 1 || n > LAST) return res.writeHead(404, { 'content-type': 'text/html' }).end('<h1>404</h1>');
@@ -202,6 +217,35 @@ await test('when everything is blocked the real reason is shown and can be copie
   } finally {
     blockAll = false;
   }
+});
+
+await test('links with the chapter title: follows "Chương sau" instead of guessing (no HTTP 500)', async () => {
+  const run = async (from, to) => {
+    await page.goto(`${siteOrigin}/truyen/titled-demo/chuong-1-ky-nang-tranh-hung`);
+    await runBookmarklet(shortCode);
+    const overlay = page.locator('#novel-reader-grabber');
+    const inputs = overlay.locator('input[type=number]');
+    await inputs.nth(0).fill(String(from));
+    await inputs.nth(1).fill(String(to));
+    await overlay.getByRole('button', { name: 'Bắt đầu tải' }).click();
+    await overlay.getByText(/^Xong \d+ chương/).waitFor({ timeout: 60000 });
+    const status = await overlay.getByText(/^Xong \d+ chương/).innerText();
+    const dl = page.waitForEvent('download');
+    await overlay.getByRole('button', { name: 'Tải tệp xuống' }).click();
+    const d = await dl;
+    const path = join(dir, `titled-${from}-${to}.json`);
+    await d.saveAs(path);
+    return { status, pkg: JSON.parse(readFileSync(path, 'utf8')) };
+  };
+  const all = await run(1, 50);
+  assert.match(all.status, /Xong 4 chương · Không thấy nút “Chương sau” ở chương 4/);
+  assert.deepEqual(all.pkg.chapters.map((c) => [c.n, c.title]), [1, 2, 3, 4].map((n) => [n, `Chương ${n}: Tên riêng ${n}`]));
+  for (const c of all.pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n));
+  assert.equal(all.pkg.source, `${siteOrigin}/truyen/titled-demo/chuong-{n}`);
+  const part = await run(2, 3);
+  assert.deepEqual(part.pkg.chapters.map((c) => c.n), [2, 3]);
+  assert.deepEqual(part.pkg.next, { n: 4, url: `${siteOrigin}/truyen/titled-demo/chuong-4-ket-thuc-quyen-mot` }, 'real link of the next chapter kept for later');
+  assert.equal(all.pkg.next, null);
 });
 
 await test('the full (self-contained) bookmarklet also opens the grabber', async () => {

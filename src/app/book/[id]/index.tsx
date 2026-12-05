@@ -8,6 +8,7 @@ import type { Book, ChapterMeta, Progress } from '@/storage/models';
 import { useJobs, useLibrary } from '@/stores';
 import { deleteBook, redetectChapters, reprocessBook, retryBook } from '@/services/processing';
 import { downloadMore, lastSourceNumber } from '@/services/webImport';
+import { getNextLink } from '@/services/webBooks';
 import { BookCover } from '@/ui/BookCover';
 import { Badge, Button, Card, Divider, EmptyState, IconButton, ProgressBar, Row, Sheet, Txt } from '@/ui/components';
 import { formatBytes, formatCount, formatPercent, readingMinutes, relativeTime } from '@/ui/format';
@@ -304,7 +305,11 @@ export default function BookDetailScreen() {
               <Button
                 title={`Mở chương ${(more ?? 0) + 1} trên Safari`}
                 icon="open-outline"
-                onPress={() => Linking.openURL(book.sourceUrl!.replace('{n}', String((more ?? 0) + 1))).catch(() => undefined)}
+                onPress={async () => {
+                  const n = (more ?? 0) + 1;
+                  const known = await getNextLink(book.id);
+                  Linking.openURL(known && known.n === n ? known.url : book.sourceUrl!.replace('{n}', String(n))).catch(() => undefined);
+                }}
               />
               <Txt variant="caption">Hoặc thử tải trực tiếp (qua proxy, có thể không chạy):</Txt>
             </>
