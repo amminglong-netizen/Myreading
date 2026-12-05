@@ -133,3 +133,21 @@ describe('site chrome, duplicated titles and empty shells', () => {
     expect(cleanStoryParagraphs(lines, { title: TITLE, number: 6 })).toEqual(lines);
   });
 });
+
+describe('xtruyen-style links', () => {
+  it('keeps the trailing slash in the chapter template', () => {
+    const p = parseChapterUrl('https://xtruyen.vn/truyen/ta-dua-vao-tranh-hung-thien-phu-cau-dao-truong-sinh-c/chuong-1/')!;
+    expect(p.template).toBe('https://xtruyen.vn/truyen/ta-dua-vao-tranh-hung-thien-phu-cau-dao-truong-sinh-c/chuong-{n}/');
+    expect(p.number).toBe(1);
+    expect(p.slug).toBe('ta-dua-vao-tranh-hung-thien-phu-cau-dao-truong-sinh-c');
+    expect(chapterUrl(p.template, 2)).toBe('https://xtruyen.vn/truyen/ta-dua-vao-tranh-hung-thien-phu-cau-dao-truong-sinh-c/chuong-2/');
+  });
+  it('reads a WordPress/Madara reading-content block', () => {
+    const story = Array.from({ length: 6 }, (_, i) => `<p>${para(i + 1)}</p>`).join('');
+    const html = `<html><head><title>Chương 2 - Truyện X - XTruyen</title></head><body><ol class="breadcrumb"><li>Trang chủ</li><li>Truyện X</li></ol>
+      <div class="reading-content"><div class="text-left"><h3>Chương 2: Khởi đầu</h3>${story}</div></div><div class="nav-links"><a class="prev_page">Chương trước</a><a class="next_page">Chương sau</a></div></body></html>`;
+    const c = extractChapter(html, { expected: 2 });
+    expect(c.title).toBe('Chương 2: Khởi đầu');
+    expect(c.paragraphs).toEqual([1, 2, 3, 4, 5, 6].map(para));
+  });
+});

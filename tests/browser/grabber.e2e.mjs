@@ -45,6 +45,8 @@ const paras = (n) => [
 const NOVEL = 'Thần Bí Khôi Phục';
 let requests = 0;
 let vip = 0; // a locked chapter: page loads but never has story text
+let blockFetch = false; // anti-bot: script requests get 403, page visits work
+let blockAll = false;
 const hits = new Map();
 // Looks like the site in the user's screenshot: breadcrumb with (double-encoded) &rsaquo;, reader
 // toolbar, the novel title in capitals and the chapter title repeated inside the content.
@@ -67,6 +69,8 @@ const site = createServer((req, res) => {
   const n = m ? parseInt(m[1], 10) : 0;
   if (!m || n < 1 || n > LAST) return res.writeHead(404, { 'content-type': 'text/html' }).end('<h1>404</h1>');
   hits.set(n, (hits.get(n) ?? 0) + 1);
+  const dest = req.headers['sec-fetch-dest'];
+  if (blockAll || (blockFetch && dest === 'empty')) return res.writeHead(403, { 'content-type': 'text/html' }).end('<h1>Forbidden</h1>');
   // Chapter 5 answers the first (too fast) request with an empty shell.
   const withStory = n !== vip && !(n === 5 && hits.get(n) === 1);
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(chapterPage(n, withStory));
@@ -162,11 +166,44 @@ await test('a locked/empty chapter stops the download there instead of saving ju
   vip = 4;
   try {
     const r = await grab(1, 1, 8);
-    assert.match(r.status, /Xong 3 chương · Chương 4 không có nội dung/);
+    assert.match(r.status, /Xong 3 chương · Chương 4 không lấy được nội dung/);
     const pkg = JSON.parse(readFileSync(r.path, 'utf8'));
     assert.deepEqual(pkg.chapters.map((c) => c.n), [1, 2, 3]);
   } finally {
     vip = 0;
+  }
+});
+
+await test('a site that blocks script requests (403) is read by opening each page', async () => {
+  blockFetch = true;
+  try {
+    const r = await grab(2, 2, 5);
+    assert.match(r.status, /Xong 4 chương/);
+    const pkg = JSON.parse(readFileSync(r.path, 'utf8'));
+    assert.deepEqual(pkg.chapters.map((c) => c.n), [2, 3, 4, 5]);
+    for (const c of pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n));
+  } finally {
+    blockFetch = false;
+  }
+});
+
+await test('when everything is blocked the real reason is shown and can be copied', async () => {
+  await page.goto(`${siteOrigin}/truyen/than-bi-khoi-phuc/chuong-1`);
+  blockAll = true;
+  try {
+    await runBookmarklet(shortCode);
+    const overlay = page.locator('#novel-reader-grabber');
+    const inputs = overlay.locator('input[type=number]');
+    await inputs.nth(0).fill('2');
+    await inputs.nth(1).fill('3');
+    await overlay.getByRole('button', { name: 'Bắt đầu tải' }).click();
+    await overlay.getByText(/Không tải được chương 2: HTTP 403/).waitFor({ timeout: 120000 });
+    await overlay.getByRole('button', { name: /Sao chép chi tiết lỗi/ }).click();
+    await page.waitForTimeout(300);
+    const report = await page.evaluate(() => navigator.clipboard.readText());
+    assert.match(report, /Chương 2 \(.*chuong-2\): HTTP 403/);
+  } finally {
+    blockAll = false;
   }
 });
 
