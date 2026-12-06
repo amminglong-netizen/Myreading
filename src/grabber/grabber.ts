@@ -69,8 +69,8 @@ interface Rendered {
 
 /**
  * The page as a reader sees it: anti-copy sites shuffle paragraphs in the page source and put
- * them back in order with CSS (flex/grid "order", positioning), or hide decoy text. This returns
- * the HTML with siblings in on-screen order and invisible elements removed.
+ * them back in order with CSS flex/grid "order", or hide decoy text. This returns the HTML with
+ * such children in display order and invisible elements removed. Nothing else is moved.
  */
 function visualHtml(doc: Document): string {
   const win = doc.defaultView;
@@ -89,16 +89,17 @@ function visualHtml(doc: Document): string {
         hidden.push(i);
         return;
       }
-      const kids = Array.from(el.children).filter((k) => (k.textContent ?? '').trim());
+      // Only undo explicit CSS reordering (flex/grid "order"). Never sort by position: pages laid
+      // out in columns or horizontal pages would be scrambled.
+      if (!/(flex|grid)/.test(cs.display)) return;
+      const kids = Array.from(el.children);
       if (kids.length < 2) return;
-      const pos = kids.map((k) => {
-        const r = k.getBoundingClientRect();
-        return { k, top: Math.round(r.top), left: Math.round(r.left) };
-      });
-      const sorted = [...pos].sort((a, b) => a.top - b.top || a.left - b.left);
-      if (sorted.some((p, j) => p.k !== pos[j].k)) {
-        reorder.push({ parent: i, order: sorted.map((p) => Number(p.k.getAttribute('data-nr-i'))) });
-      }
+      const orders = kids.map((k) => parseInt(win.getComputedStyle(k).order, 10) || 0);
+      if (orders.every((o) => o === 0)) return;
+      const idx = kids.map((k, j) => ({ id: Number(k.getAttribute('data-nr-i')), o: orders[j], j }));
+      idx.sort((x, y) => x.o - y.o || x.j - y.j);
+      if (/reverse/.test(cs.flexDirection)) idx.reverse();
+      reorder.push({ parent: i, order: idx.map((x) => x.id) });
     });
     const clone = doc.documentElement.cloneNode(true) as HTMLElement;
     const at = (i: number) => clone.querySelector(`[data-nr-i="${i}"]`);

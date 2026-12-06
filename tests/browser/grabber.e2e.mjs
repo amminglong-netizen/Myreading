@@ -48,6 +48,7 @@ let vip = 0; // a locked chapter: page loads but never has story text
 let blockFetch = false; // anti-bot: script requests get 403, page visits work
 let blockAll = false;
 let shuffle = false; // anti-copy: paragraphs shuffled in the source, put back in order by CSS flex 'order', plus a hidden decoy
+let columns = false; // reader laid out in CSS columns (horizontal pages): order must NOT change
 let limiter = null; // rate limit: after `after` chapter requests, the next `empty` ones get a page without story
 let split = false; // the site sends half the chapter; its script adds the rest (and a TTS widget)
 const hits = new Map();
@@ -56,6 +57,12 @@ const hits = new Map();
 function chapterPage(n, withStory) {
   const title = `Chương ${n}: Ma Vật ${n}`;
   const story = withStory ? `<p>${title}</p>${paras(n).map((p) => `<p>${p}</p>`).join('')}` : '';
+  if (columns && withStory) {
+    const title = `Chương ${n}: Ma Vật ${n}`;
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title} - ${NOVEL}</title></head><body><h1>${title}</h1>
+      <div id="chapter-content" style="column-width:140px;column-gap:10px;height:260px;overflow:hidden">${paras(n).map((p) => `<p>${p}</p>`).join('')}</div>
+      <div style="position:absolute;top:0;right:0"><p>Thanh công cụ nằm góc phải màn hình</p></div></body></html>`;
+  }
   if (shuffle && withStory) {
     const title = `Chương ${n}: Ma Vật ${n}`;
     const ps = paras(n).map((p, i) => ({ p, i }));
@@ -213,6 +220,18 @@ await test('a site that limits fast readers (empty pages after a burst) → slow
     assert.equal(limiter.served, 5, 'the limited answers really happened');
   } finally {
     limiter = null;
+  }
+});
+
+await test('a reader laid out in columns keeps the paragraph order (no reordering by position)', async () => {
+  columns = true;
+  try {
+    const r = await grab(2, 2, 4);
+    assert.match(r.status, /^Xong 3 chương/);
+    const pkg = JSON.parse(readFileSync(r.path, 'utf8'));
+    for (const c of pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n), `chapter ${c.n} keeps its order`);
+  } finally {
+    columns = false;
   }
 });
 
