@@ -47,6 +47,7 @@ let requests = 0;
 let vip = 0; // a locked chapter: page loads but never has story text
 let blockFetch = false; // anti-bot: script requests get 403, page visits work
 let blockAll = false;
+let shuffle = false; // anti-copy: paragraphs shuffled in the source, put back in order by CSS flex 'order', plus a hidden decoy
 let limiter = null; // rate limit: after `after` chapter requests, the next `empty` ones get a page without story
 let split = false; // the site sends half the chapter; its script adds the rest (and a TTS widget)
 const hits = new Map();
@@ -55,6 +56,14 @@ const hits = new Map();
 function chapterPage(n, withStory) {
   const title = `Chương ${n}: Ma Vật ${n}`;
   const story = withStory ? `<p>${title}</p>${paras(n).map((p) => `<p>${p}</p>`).join('')}` : '';
+  if (shuffle && withStory) {
+    const title = `Chương ${n}: Ma Vật ${n}`;
+    const ps = paras(n).map((p, i) => ({ p, i }));
+    const mixed = [ps[3], ps[0], ps[5], ps[2], ps[4], ps[1]];
+    const body = mixed.map(({ p, i }) => `<p style="order:${i}">${p}</p>`).join('') + '<p style="display:none">Đoạn mồi ẩn để chống sao chép, người đọc không nhìn thấy dòng này đâu.</p>';
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title} - ${NOVEL}</title></head><body><h1>${title}</h1>
+      <div id="chapter-content" style="display:flex;flex-direction:column">${body}</div></body></html>`;
+  }
   if (split && withStory) {
     const all = [title, ...paras(n)].map((p) => `<p>${p}</p>`);
     const first = all.slice(0, 4).join('');
@@ -204,6 +213,18 @@ await test('a site that limits fast readers (empty pages after a burst) → slow
     assert.equal(limiter.served, 5, 'the limited answers really happened');
   } finally {
     limiter = null;
+  }
+});
+
+await test('anti-copy shuffled paragraphs (CSS order) + hidden decoy → chapters in on-screen order', async () => {
+  shuffle = true;
+  try {
+    const r = await grab(2, 2, 4);
+    const pkg = JSON.parse(readFileSync(r.path, 'utf8'));
+    assert.deepEqual(pkg.chapters.map((c) => c.n), [2, 3, 4]);
+    for (const c of pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n), `chapter ${c.n} in reading order, no decoy`);
+  } finally {
+    shuffle = false;
   }
 });
 

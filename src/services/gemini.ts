@@ -66,6 +66,8 @@ Dịch: Hoàng hôn buông dần, khói bếp trong thôn bảng lảng tan rồ
 Convert: Hắn rất nhanh liền đi ra, hắn nhìn thấy nàng đứng ở bên ngoài chờ hắn.
 Dịch: Chẳng mấy chốc, hắn đã bước ra và thấy nàng đang đứng đợi sẵn bên ngoài.
 
+Văn bản có thể gồm vài chương; dòng bắt đầu bằng "###" chỉ là tên chương để bạn hiểu mạch truyện, KHÔNG cần trả lời dòng đó.
+
 Định dạng trả lời: mỗi đoạn trên MỘT dòng, bắt đầu bằng đúng số thứ tự trong ngoặc vuông như đầu vào (ví dụ "[12] ..."), đủ tất cả các số, đúng thứ tự. Không viết thêm bất cứ điều gì khác.`;
 
 export function buildUserMessage(paragraphs: { n: number; text: string }[], glossary: string): string {
@@ -107,6 +109,39 @@ export function chunkParagraphs(paragraphs: string[], maxChars = 20000): { n: nu
   });
   if (cur.length) chunks.push(cur);
   return chunks;
+}
+
+/** Groups consecutive chapters so one request carries 2–3 of them (≤ maxChars of text). */
+export function planBatches(lengths: number[], maxChars = 24000, maxCount = 3): number[][] {
+  const out: number[][] = [];
+  let cur: number[] = [];
+  let size = 0;
+  lengths.forEach((len, i) => {
+    if (cur.length && (cur.length >= maxCount || size + len > maxChars)) {
+      out.push(cur);
+      cur = [];
+      size = 0;
+    }
+    cur.push(i);
+    size += len;
+  });
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+export function buildBatchMessage(chapters: { title: string; paragraphs: string[] }[], glossary: string): { text: string; owner: [number, number][] } {
+  const g = glossary.trim();
+  const lines: string[] = [];
+  const owner: [number, number][] = [[-1, -1]]; // owner[n] = [chapter, paragraph] of line "[n]"
+  chapters.forEach((ch, c) => {
+    lines.push(`### ${ch.title}`);
+    ch.paragraphs.forEach((text, i) => {
+      owner.push([c, i]);
+      lines.push(`[${owner.length - 1}] ${text}`);
+    });
+  });
+  const head = g ? `Bảng tên riêng (bản convert = cách viết dùng trong bản dịch):\n${g}\n\n` : '';
+  return { text: `${head}Dịch mượt các đoạn sau:\n\n${lines.join('\n')}`, owner };
 }
 
 // ---------- API ----------
@@ -225,6 +260,28 @@ export async function smoothParagraphs(paragraphs: string[], opts: { apiKey: str
   return out;
 }
 
+/**
+ * Translates several chapters in ONE request (saves free requests). Returns each chapter's
+ * paragraphs, or null for a chapter whose answer came back incomplete.
+ */
+export async function smoothChapters(
+  chapters: { title: string; paragraphs: string[] }[],
+  opts: { apiKey: string; model: string; glossary: string },
+): Promise<(string[] | null)[]> {
+  if (chapters.length === 1) return [await smoothParagraphs(chapters[0].paragraphs, opts)];
+  const { text, owner } = buildBatchMessage(chapters, opts.glossary);
+  const map = parseNumbered(await callGemini(opts.apiKey, opts.model, SYSTEM_PROMPT, text));
+  const out = chapters.map((ch) => [...ch.paragraphs]);
+  const missing = chapters.map(() => 0);
+  for (let n = 1; n < owner.length; n++) {
+    const [c, i] = owner[n];
+    const t = map.get(n);
+    if (t) out[c][i] = t;
+    else missing[c]++;
+  }
+  return out.map((ps, c) => (chapters[c].paragraphs.length && missing[c] / chapters[c].paragraphs.length > 0.3 ? null : ps));
+}
+
 // ---------- chapter jobs ----------
 
 interface JobState {
@@ -256,20 +313,31 @@ export async function smoothRange(bookId: string, fromIdx: number, count: number
   useSmoothJob.setState({ running: { bookId, done: 0, total: metas.length, current: metas[0]?.title ?? '' }, error: null, cancel: false });
   let n = 0;
   try {
-    let model: string | undefined;
-    for (const m of metas) {
+    const s = await getGeminiSettings();
+    if (!s.apiKey) throw new GeminiError('Chưa có khoá Gemini.', 'no-key');
+    const model = await resolveModel(s);
+    const glossary = await getBookDict(bookId);
+    // 2–3 chapters per request, by length.
+    for (const group of planBatches(metas.map((m) => m.charCount))) {
       if (useSmoothJob.getState().cancel) break;
-      useSmoothJob.setState((s) => ({ running: s.running && { ...s.running, current: m.title } }));
-      const ch = await ChaptersRepo.getById(m.id);
-      if (ch && ch.paragraphs.length) model = await smoothChapter(bookId, ch, model);
-      n++;
-      useSmoothJob.setState((s) => ({ running: s.running && { ...s.running, done: n }, version: s.version + 1 }));
+      const chs = (await Promise.all(group.map((i) => ChaptersRepo.getById(metas[i].id)))).filter((c): c is Chapter => !!c && c.paragraphs.length > 0);
+      useSmoothJob.setState((st) => ({ running: st.running && { ...st.running, current: chs.map((c) => c.title).join(' · ') } }));
+      const results = await smoothChapters(chs, { apiKey: s.apiKey, model, glossary });
+      for (let k = 0; k < chs.length; k++) {
+        // An incomplete chapter in a shared answer: translate it alone.
+        const paragraphs = results[k] ?? (await smoothParagraphs(chs[k].paragraphs, { apiKey: s.apiKey, model, glossary }));
+        await PolishedRepo.put({ chapterId: chs[k].id, bookId, paragraphs, model, createdAt: Date.now() });
+      }
+      n += group.length;
+      const latest = await getGeminiSettings();
+      await setGeminiSettings({ chapters: latest.chapters + chs.length });
+      useSmoothJob.setState((st) => ({ running: st.running && { ...st.running, done: n }, version: st.version + 1 }));
     }
   } catch (e) {
     useSmoothJob.setState({ error: e instanceof Error ? e.message : String(e) });
     throw e;
   } finally {
-    useSmoothJob.setState((s) => ({ running: null, cancel: false, version: s.version + 1 }));
+    useSmoothJob.setState((st) => ({ running: null, cancel: false, version: st.version + 1 }));
   }
   return n;
 }

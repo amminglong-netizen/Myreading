@@ -1,4 +1,4 @@
-import { GeminiError, buildUserMessage, parseNumbered, pickModel, smoothParagraphs } from '../src/services/gemini';
+import { GeminiError, buildUserMessage, parseNumbered, pickModel, planBatches, smoothChapters, smoothParagraphs } from '../src/services/gemini';
 
 jest.mock('expo-sqlite', () => ({}));
 
@@ -48,5 +48,37 @@ describe('Gemini dịch mượt', () => {
     await expect(smoothParagraphs(['a', 'b', 'c'], { apiKey: 'k', model: 'm', glossary: '' })).rejects.toBeInstanceOf(GeminiError);
     (global as any).fetch = jest.fn(async () => err(403, { error: { message: 'Permission denied' } }));
     await expect(smoothParagraphs(['x'], { apiKey: 'k', model: 'm', glossary: '' })).rejects.toMatchObject({ code: 'auth' });
+  });
+});
+
+describe('2–3 chapters per request', () => {
+  it('groups chapters by count and length', () => {
+    expect(planBatches([5000, 6000, 7000, 8000, 30000, 4000])).toEqual([[0, 1, 2], [3], [4], [5]]);
+    expect(planBatches([9000, 9000, 9000, 9000])).toEqual([[0, 1], [2, 3]]);
+  });
+  it('translates three chapters with ONE request and splits the answer back', async () => {
+    const calls: string[] = [];
+    (global as any).fetch = jest.fn(async (_url: string, init: any) => {
+      const user = JSON.parse(init.body).contents[0].parts[0].text as string;
+      calls.push(user);
+      const lines = [...user.matchAll(/^\[(\d+)\] (.*)$/gm)].map((m) => `[${m[1]}] ✎ ${m[2]}`);
+      return ok(lines.join('\n'));
+    });
+    const chapters = [1, 2, 3].map((c) => ({ title: `Chương ${c}`, paragraphs: [`c${c} đoạn một`, `c${c} đoạn hai`] }));
+    const out = await smoothChapters(chapters, { apiKey: 'k', model: 'm', glossary: '' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain('### Chương 2\n[3] c2 đoạn một\n[4] c2 đoạn hai');
+    expect(out).toEqual(chapters.map((c) => c.paragraphs.map((p) => `✎ ${p}`)));
+  });
+  it('marks an incomplete chapter so it can be redone alone', async () => {
+    (global as any).fetch = jest.fn(async () => ok('[1] ✎ a1\n[2] ✎ a2\n[3] ✎ b1'));
+    const out = await smoothChapters(
+      [
+        { title: 'A', paragraphs: ['a1', 'a2'] },
+        { title: 'B', paragraphs: ['b1', 'b2', 'b3', 'b4'] },
+      ],
+      { apiKey: 'k', model: 'm', glossary: '' },
+    );
+    expect(out).toEqual([['✎ a1', '✎ a2'], null]);
   });
 });

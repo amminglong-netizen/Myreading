@@ -15,14 +15,14 @@ Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrom
 | Trích nội dung trang web (`tests/webExtract.test.ts`) | `npm test` | ✅ 22/22 |
 | Nhập từ link + gói .novel.json (`tests/webImport.integration.test.ts`) | `npm test` | ✅ 9/9 |
 | Thuần Việt: từ điển, giữ hoa/thường, nguyên từ, luật ngữ pháp, từ điển riêng (`tests/thuanViet.test.ts`) | `npm test` | ✅ 9/9 |
-| Dịch mượt Gemini, API giả lập (`tests/gemini.test.ts`) | `npm test` | ✅ 4/4 |
+| Dịch mượt Gemini, API giả lập (`tests/gemini.test.ts`) | `npm test` | ✅ 7/7 |
 | Runtime đọc truyện trong Chrome (`tests/browser/reader.browser.mjs`) | `npm run test:browser` | ✅ 17/17 |
 | Bản web end-to-end trong Chrome giả lập iPhone (`tests/browser/web-app.e2e.mjs`) | `node tests/browser/web-app.e2e.mjs` | ✅ 18/18 |
-| Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 10/10 |
+| Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 11/11 |
 | Đóng gói Metro → Hermes bytecode iOS + Android | `npx expo export -p ios -p android` | ✅ iOS 9,4 MB · Android 9,6 MB |
 | expo-doctor | `npx expo-doctor` | 18/20 (2 mục cần mạng tới exp.host, không phải lỗi dự án) |
 
-**Tổng: 172 test tự động (127 Jest + 17 runtime đọc + 18 end-to-end bản web + 10 end-to-end dấu trang Lấy truyện), tất cả đạt.**
+**Tổng: 176 test tự động (130 Jest + 17 runtime đọc + 18 end-to-end bản web + 11 end-to-end dấu trang Lấy truyện), tất cả đạt.**
 
 Bản web được kiểm tra đúng như GitHub Pages phục vụ (đường dẫn `/Myreading/`, trang 404 dự phòng): mở trang gốc → thư viện trống,
 nhập PDF qua hộp chọn tệp, xử lý, mở sách, chạm cạnh lật trang, mục lục, chuyển cuộn dọc, tải lại trang vẫn đúng vị trí,
@@ -63,6 +63,10 @@ Test e2e: trang trả 5 trang trống sau 4 yêu cầu nhanh → vẫn lấy đ�
 
 Đợt 10 (07/12): bỏ biên tập AI (Claude API) theo yêu cầu, thay bằng Thuần Việt offline miễn phí. 6 test đơn vị + 1 test end-to-end: bật trong trình đọc → chữ đổi ngay (“nữ nhân” → “phụ nữ”, “gật gật đầu, kỳ thật” → “gật đầu, thật ra”), thêm từ điển riêng → áp dụng ngay, không có yêu cầu mạng nào, tắt → về bản gốc.
 Thêm luật trật tự từ offline (3 test) và Dịch mượt bằng Gemini: 4 test đơn vị (chọn model, khoá ở header không nằm trong URL, giữ thứ tự đoạn, hết lượt ngày / bộ lọc / thiếu đoạn / khoá sai) + 1 test end-to-end (nhập khoá → dịch chương với API giả lập → hiện bản dịch → tắt hiển thị).
+
+Đợt 11 (07/12): Gemini gộp 2–3 chương mỗi lượt theo độ dài (3 test: chia nhóm, 1 yêu cầu cho 3 chương, chương thiếu đoạn được dịch lại riêng).
+metruyenchu.com.vn: đoạn bị đảo thứ tự khi lấy (chống sao chép). Đã sửa: đọc trang theo thứ tự hiển thị trên màn hình (sắp anh em theo vị trí, bỏ chữ ẩn); nếu mã nguồn khác thứ tự hiển thị thì đọc mọi chương dưới dạng trang đã hiển thị.
+Test e2e: đoạn xáo trộn trong mã nguồn + CSS order + đoạn mồi ẩn → gói đúng thứ tự, không có đoạn mồi.
 
 Đợt 3 (01/12): nhập từ link (8 test trích nội dung + 5 test tích hợp với website giả lập: proxy lỗi → proxy khác, dừng ở chương cuối, tải thêm, proxy riêng, huỷ bản biên tập khi sửa chương), biên tập AI (7 test: header gọi API từ trình duyệt, giữ thứ tự đoạn, lỗi khoá/hết tiền, tự thử lại khi quá tải), và 2 test end-to-end trên bản web (nhập link → đọc; nhập khoá → biên tập → bật/tắt bản gốc).
 

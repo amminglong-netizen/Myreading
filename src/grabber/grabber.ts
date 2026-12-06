@@ -68,13 +68,71 @@ interface Rendered {
 }
 
 /**
+ * The page as a reader sees it: anti-copy sites shuffle paragraphs in the page source and put
+ * them back in order with CSS (flex/grid "order", positioning), or hide decoy text. This returns
+ * the HTML with siblings in on-screen order and invisible elements removed.
+ */
+function visualHtml(doc: Document): string {
+  const win = doc.defaultView;
+  const body = doc.body;
+  if (!win || !body) return doc.documentElement.outerHTML;
+  const els = Array.from(body.querySelectorAll('*'));
+  els.forEach((el, i) => el.setAttribute('data-nr-i', String(i)));
+  const hidden: number[] = [];
+  const reorder: { parent: number; order: number[] }[] = [];
+  try {
+    els.forEach((el, i) => {
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BR|IMG|SVG)$/i.test(el.tagName)) return;
+      const cs = win.getComputedStyle(el);
+      const text = (el.textContent ?? '').trim();
+      if (text && (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.fontSize) === 0 || cs.opacity === '0')) {
+        hidden.push(i);
+        return;
+      }
+      const kids = Array.from(el.children).filter((k) => (k.textContent ?? '').trim());
+      if (kids.length < 2) return;
+      const pos = kids.map((k) => {
+        const r = k.getBoundingClientRect();
+        return { k, top: Math.round(r.top), left: Math.round(r.left) };
+      });
+      const sorted = [...pos].sort((a, b) => a.top - b.top || a.left - b.left);
+      if (sorted.some((p, j) => p.k !== pos[j].k)) {
+        reorder.push({ parent: i, order: sorted.map((p) => Number(p.k.getAttribute('data-nr-i'))) });
+      }
+    });
+    const clone = doc.documentElement.cloneNode(true) as HTMLElement;
+    const at = (i: number) => clone.querySelector(`[data-nr-i="${i}"]`);
+    // Children before parents, so moved subtrees are already in order.
+    for (const r of reorder.reverse()) {
+      const parent = at(r.parent);
+      if (!parent) continue;
+      for (const id of r.order) {
+        const child = at(id);
+        if (child && child.parentElement === parent) parent.appendChild(child);
+      }
+    }
+    for (const id of hidden) at(id)?.remove();
+    clone.querySelectorAll(`#${ID}, iframe`).forEach((el) => el.remove());
+    clone.querySelectorAll('[data-nr-i]').forEach((el) => el.removeAttribute('data-nr-i'));
+    return clone.outerHTML;
+  } finally {
+    els.forEach((el) => el.removeAttribute('data-nr-i'));
+  }
+}
+
+/** How chapters are read: the page source (fast), or rendered pages in on-screen order (shuffling sites). */
+let mode: 'fetch' | 'frame' = 'fetch';
+const frameMode = () => mode === 'frame';
+
+/**
  * Fallback for pages whose story is filled in by JavaScript: open the chapter in a hidden
  * same-origin iframe and read the rendered page.
  */
 function renderedChapter(url: string, n: number): Promise<Rendered> {
   return new Promise((resolve) => {
     const frame = document.createElement('iframe');
-    Object.assign(frame.style, { position: 'fixed', width: '1px', height: '1px', left: '-10px', top: '-10px', opacity: '0', pointerEvents: 'none' });
+    // A real width so the page lays out like on a phone (needed for on-screen order).
+    Object.assign(frame.style, { position: 'fixed', width: '400px', height: '700px', left: '-10000px', top: '0', opacity: '0', pointerEvents: 'none' });
     const started = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let loadedAt = 0;
@@ -88,7 +146,7 @@ function renderedChapter(url: string, n: number): Promise<Rendered> {
       try {
         const doc = frame.contentDocument;
         if (doc?.body && loadedAt) {
-          const c = extractChapter(doc.documentElement.outerHTML, { expected: n, url });
+          const c = extractChapter(visualHtml(doc), { expected: n, url });
           if (substantial(c)) {
             out.chapter = c;
             return finish();
@@ -141,7 +199,12 @@ async function fetchChapter(url: string, n: number): Promise<FetchResult> {
   let note = '';
   for (let attempt = 0; attempt <= BACKOFF.length; attempt++) {
     let wait = BACKOFF[attempt] ?? 0;
-    try {
+    if (mode === 'frame') {
+      const r = await renderedChapter(url, n);
+      if (r.chapter) return r.chapter;
+      note = r.note;
+      pageLoaded = true;
+    } else try {
       const res = await fetch(url, { credentials: 'include' });
       if (res.status === 404 || res.status === 410) return 'not-found';
       if (res.ok) {
@@ -175,6 +238,31 @@ async function fetchChapter(url: string, n: number): Promise<FetchResult> {
   throw new Error(`Không tải được chương ${n}: ${note}.`);
 }
 
+/**
+ * If the page source has the paragraphs in a different order than the screen (anti-copy
+ * shuffling), read every chapter as a rendered page in on-screen order.
+ */
+async function checkOrder(here: ExtractedChapter): Promise<void> {
+  if (!substantial(here)) return;
+  try {
+    const res = await fetch(location.href, { credentials: 'include' });
+    if (!res.ok) return;
+    const raw = extractChapter(await res.text(), { expected: null });
+    if (!substantial(raw)) return;
+    const seen = new Set(here.paragraphs);
+    const common = raw.paragraphs.filter((p) => seen.has(p));
+    if (common.length < Math.min(raw.paragraphs.length, here.paragraphs.length) * 0.6) return;
+    const inScreenOrder = here.paragraphs.filter((p) => common.includes(p));
+    if (common.some((p, i) => p !== inScreenOrder[i])) {
+      mode = 'frame';
+      grabLog.push('Trang xáo trộn thứ tự đoạn trong mã nguồn → đọc theo thứ tự hiển thị trên màn hình (chậm hơn một chút).');
+      setStatus('Trang này xáo trộn thứ tự đoạn — đọc theo thứ tự hiển thị…');
+    }
+  } catch {
+    // keep the fast mode
+  }
+}
+
 function run() {
   if (document.getElementById(ID)) return;
   const parsed = parseChapterUrl(location.href);
@@ -182,7 +270,7 @@ function run() {
     alert('Novel Reader: hãy mở một trang CHƯƠNG truyện (link dạng …/chuong-123) rồi bấm lại dấu trang “Lấy truyện”.');
     return;
   }
-  let here = extractChapter(document.documentElement.outerHTML, { slug: parsed.slug, expected: parsed.number, url: location.href });
+  let here = extractChapter(visualHtml(document), { slug: parsed.slug, expected: parsed.number, url: location.href });
   const novelTitle = here.novelTitle ?? titleFromSlug(parsed.slug);
 
   const overlay = el('div', {
@@ -255,7 +343,9 @@ function run() {
     setStatus = (text) => (status.textContent = text);
     slowFor = 0;
     // The page has finished loading by now: read it again.
-    here = extractChapter(document.documentElement.outerHTML, { slug: parsed.slug, expected: parsed.number, url: location.href });
+    here = extractChapter(visualHtml(document), { slug: parsed.slug, expected: parsed.number, url: location.href });
+    mode = 'fetch';
+    await checkOrder(here);
     const got: PackageChapter[] = [];
     let ended = '';
     const total = b - a + 1;
@@ -280,7 +370,7 @@ function run() {
       if (!parsed.titled) {
         // Links like …/chuong-123: fetch 3 chapters at a time (one at a time while the site wants us slower).
         for (let n = a; n <= b && !stop && !ended; ) {
-          const nums = (slowFor > 0 ? [n] : [n, n + 1, n + 2]).filter((k) => k <= b);
+          const nums = (slowFor > 0 || frameMode() ? [n] : [n, n + 1, n + 2]).filter((k) => k <= b);
           n += nums.length;
           const results = await Promise.all(
             nums.map((k) => (k === parsed.number && substantial(here) ? Promise.resolve<FetchResult>(here) : fetchChapter(chapterUrl(parsed.template, k), k))),

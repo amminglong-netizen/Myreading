@@ -108,7 +108,7 @@ export function GeminiSection({
                 <Button compact kind="secondary" title="5 chương tiếp" style={{ flex: 1 }} onPress={() => run(5)} disabled={!!job.running} />
                 <Button compact kind="secondary" title="20 chương tiếp" style={{ flex: 1 }} onPress={() => run(20)} disabled={!!job.running} />
               </View>
-              <Text style={muted}>Chương đã dịch sẽ được bỏ qua. Mỗi chương dùng khoảng 1 lượt miễn phí. Đã dịch {s.chapters} chương.</Text>
+              <Text style={muted}>Chương đã dịch sẽ được bỏ qua. Mỗi lượt miễn phí dịch 2–3 chương (tuỳ độ dài). Đã dịch {s.chapters} chương.</Text>
             </View>
           )}
           {job.error && !mine ? <Text style={{ color: '#C0392B', fontSize: 13 }}>{job.error}</Text> : null}
