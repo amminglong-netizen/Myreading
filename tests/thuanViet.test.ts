@@ -46,3 +46,20 @@ describe('Thuần Việt converter', () => {
     expect(Date.now() - t).toBeLessThan(200);
   });
 });
+
+describe('word-order rules (offline)', () => {
+  it('"X đích Y" → "Y của X", with the classifier', () => {
+    expect(conv('Hắn đích kiếm rơi xuống đất, phát ra thanh thúy vang vọng.')).toBe('Thanh kiếm của hắn rơi xuống đất, phát ra trong trẻo vang vọng.');
+    expect(conv('Đây là nàng đích nhà.')).toBe('Đây là ngôi nhà của nàng.');
+  });
+  it('measure words and demonstratives', () => {
+    expect(conv('Cái kia đạo cửa bị hắn một cước đá văng ra.')).toBe('Cánh cửa kia bị hắn một cước đá văng ra.');
+    expect(conv('Cái này người thật kỳ quái.')).toBe('Người này thật kỳ quái.');
+    expect(conv('Hắn rút ra một bả kiếm, trước mặt là một tòa núi.')).toBe('Hắn rút ra một thanh kiếm, trước mặt là một ngọn núi.');
+    expect(conv('Cái kia là gì?')).toBe('Cái kia là gì?');
+  });
+  it('fixed phrases', () => {
+    expect(conv('Hoàng hôn dần dần giáng lâm.')).toBe('Hoàng hôn dần buông xuống.');
+    expect(conv('Hắn rất nhanh liền đi ra.')).toBe('Hắn nhanh chóng đi ra.');
+  });
+});

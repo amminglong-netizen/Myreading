@@ -141,7 +141,71 @@ export const BUILTIN_DICT: readonly (readonly [string, string])[] = [
   ['thở dài một hơi', 'thở dài'],
   ['gật gật đầu', 'gật đầu'],
   ['lắc lắc đầu', 'lắc đầu'],
+  ['rất nhanh liền', 'nhanh chóng'],
+  ['dần dần giáng lâm', 'dần buông xuống'],
+  ['hoàng hôn giáng lâm', 'hoàng hôn buông xuống'],
+  ['màn đêm giáng lâm', 'màn đêm buông xuống'],
+  ['bóng đêm giáng lâm', 'màn đêm buông xuống'],
+  ['thanh thúy', 'trong trẻo'],
+  ['khói bếp', 'khói bếp'],
+  ['thân ảnh', 'bóng dáng'],
+  ['một đạo thanh âm', 'một giọng nói'],
+  ['một cỗ khí tức', 'một luồng khí tức'],
+  ['một cỗ lực lượng', 'một luồng sức mạnh'],
 ];
+
+/**
+ * Chinese measure words left in convert ("đạo", "bả", "trương"…) → the Vietnamese classifier that
+ * goes with the noun. Used by the rules below; only listed nouns are changed.
+ */
+export const CLASSIFIERS: Readonly<Record<string, string>> = {
+  'cửa': 'cánh cửa',
+  'cửa sổ': 'cánh cửa sổ',
+  'kiếm': 'thanh kiếm',
+  'đao': 'thanh đao',
+  'trường kiếm': 'thanh trường kiếm',
+  'trường đao': 'thanh trường đao',
+  'thương': 'cây thương',
+  'cung': 'cây cung',
+  'lầu': 'tòa lầu',
+  'tháp': 'tòa tháp',
+  'cung điện': 'tòa cung điện',
+  'thành': 'tòa thành',
+  'núi': 'ngọn núi',
+  'sơn': 'ngọn núi',
+  'nhà': 'ngôi nhà',
+  'phòng': 'căn phòng',
+  'xe': 'chiếc xe',
+  'thuyền': 'chiếc thuyền',
+  'mặt': 'khuôn mặt',
+  'gương mặt': 'gương mặt',
+  'giấy': 'tờ giấy',
+  'bàn': 'cái bàn',
+  'ghế': 'cái ghế',
+  'giường': 'chiếc giường',
+  'ngựa': 'con ngựa',
+  'chó': 'con chó',
+  'mèo': 'con mèo',
+  'sông': 'dòng sông',
+  'đường': 'con đường',
+  'cây': 'cái cây',
+  'đèn': 'ngọn đèn',
+  'thư': 'lá thư',
+  'sách': 'cuốn sách',
+  'ánh mắt': 'ánh mắt',
+  'thân ảnh': 'bóng dáng',
+  'bóng người': 'bóng người',
+  'thanh âm': 'giọng nói',
+  'tia sáng': 'tia sáng',
+  'kim quang': 'luồng kim quang',
+  'kiếm quang': 'luồng kiếm quang',
+  'vết thương': 'vết thương',
+  'người': 'người',
+  'nữ tử': 'cô gái',
+  'thiếu nữ': 'thiếu nữ',
+  'thiếu niên': 'thiếu niên',
+  'lão giả': 'ông lão',
+};
 
 export type DictEntry = readonly [string, string];
 
@@ -186,6 +250,39 @@ const RULES: [RegExp, string | ((...m: string[]) => string)][] = [
   [/(^|[.!?…”"»]\s+|[“"«]\s*)(Ân|Ngô|Nga|Uy)(?=\s*[,.!?…])/g, (_m, pre, w) => `${pre}${({ Ân: 'Ừ', Ngô: 'Ừm', Nga: 'Ồ', Uy: 'Này' } as Record<string, string>)[w]}`],
 ];
 
+const PRONOUNS = 'hắn|nàng|ta|ngươi|y|nó|chúng ta|bọn họ|bọn hắn|các ngươi|họ|lão|ông ta|bà ta|cô ta|anh ta';
+const MEASURE = 'đạo|bả|trương|khỏa|cỗ|tòa|tọa|gian|kiện|chích|đầu|phiến|tôn|cái|cây|thanh|chiếc|con';
+const NOUNS = () => Object.keys(CLASSIFIERS).sort((a, b) => b.length - a.length).map(escape).join('|');
+
+function cap(word: string, like: string): string {
+  return like.charAt(0) !== like.charAt(0).toLowerCase() ? word.charAt(0).toUpperCase() + word.slice(1) : word;
+}
+
+/** Word-order rules: run before the dictionary (they need the convert words). */
+function orderRules(): [RegExp, (...m: string[]) => string][] {
+  const nouns = NOUNS();
+  return [
+    // 的: "Hắn đích kiếm" → "Kiếm của hắn" (pronoun + đích + one word or a known noun).
+    [
+      new RegExp(`(^|[^${WORD}])(${PRONOUNS}) đích (${nouns}|[${WORD}]+)(?![${WORD}])`, 'gi'),
+      (_m, pre, who, what) => {
+        const noun = CLASSIFIERS[what.toLowerCase()] ?? what.toLowerCase();
+        return `${pre}${cap(noun, who)} của ${who.toLowerCase()}`;
+      },
+    ],
+    // "cái kia đạo cửa" / "cái này người" → "cánh cửa kia" / "người này"
+    [
+      new RegExp(`(^|[^${WORD}])(cái|Cái) (kia|này|đó)(?: (?:${MEASURE}))? (${nouns})(?![${WORD}])`, 'g'),
+      (_m, pre, c, dem, noun) => `${pre}${cap(CLASSIFIERS[noun.toLowerCase()], c)} ${dem}`,
+    ],
+    // "một đạo cửa", "hai bả kiếm" → "một cánh cửa", "hai thanh kiếm"
+    [
+      new RegExp(`(^|[^${WORD}])(một|hai|ba|bốn|năm|mấy|vài|mỗi|Một|Hai|Ba|Mấy|Vài|Mỗi) (?:${MEASURE}) (${nouns})(?![${WORD}])`, 'g'),
+      (_m, pre, num, noun) => `${pre}${num} ${CLASSIFIERS[noun.toLowerCase()]}`,
+    ],
+  ];
+}
+
 export interface Converter {
   (text: string): string;
   /** Number of dictionary entries in use. */
@@ -202,9 +299,11 @@ export function buildConverter(...lists: (readonly DictEntry[])[]): Converter {
   for (const [k, v] of [...map]) if (!v) map.delete(k);
   const keys = [...map.keys()].sort((a, b) => b.length - a.length);
   const re = keys.length ? new RegExp(`(^|[^${WORD}])(${keys.map((k) => escape(k).replace(/ +/g, '\\s+')).join('|')})(?![${WORD}])`, 'gi') : null;
+  const ORDER = orderRules();
   const convert = ((text: string) => {
     if (!text) return text;
     let s = text.normalize('NFC');
+    for (const [rule, rep] of ORDER) s = s.replace(rule, rep as never);
     if (re) {
       s = s.replace(re, (_m, pre: string, word: string) => {
         const to = map.get(word.toLowerCase().replace(/\s+/g, ' '));

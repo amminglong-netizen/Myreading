@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-nat
 import { BUILTIN_DICT, buildConverter, parseDict } from '../core/text/thuanViet';
 import { getBookDict, getGlobalDict, setBookDict, setGlobalDict } from '../services/thuanViet';
 import { Button } from '../ui/components';
+import { GeminiSection } from './GeminiSection';
 import { radius, space } from '../ui/theme';
 import type { ReaderTheme } from './settings';
 
@@ -14,11 +15,13 @@ export function ThuanVietPanel({
   enabled,
   onToggle,
   theme,
+  gemini,
 }: {
   bookId: string;
   enabled: boolean;
   onToggle: (v: boolean) => void;
   theme: ReaderTheme;
+  gemini: Omit<React.ComponentProps<typeof GeminiSection>, 'bookId' | 'theme'> | null;
 }) {
   const [book, setBook] = useState<string | null>(null);
   const [global, setGlobal] = useState<string | null>(null);
@@ -61,8 +64,10 @@ export function ThuanVietPanel({
         <Text style={{ color: theme.chromeText, fontSize: 14, lineHeight: 20 }}>→ {preview}</Text>
       </View>
 
+      {gemini ? <GeminiSection bookId={bookId} theme={theme} {...gemini} /> : null}
+
       <Text style={label}>TỪ ĐIỂN RIÊNG CỦA TRUYỆN NÀY</Text>
-      <Text style={muted}>Mỗi dòng: “từ trong convert = từ muốn đọc”. Dùng cho tên riêng, xưng hô… Để trống bên phải để tắt một từ có sẵn (ví dụ “lão bà =”).</Text>
+      <Text style={muted}>Mỗi dòng: “từ trong convert = từ muốn đọc”. Dùng cho tên riêng, xưng hô… Để trống bên phải để tắt một từ có sẵn (ví dụ “lão bà =”). Gemini cũng dùng bảng này khi dịch mượt.</Text>
       <TextInput
         value={book}
         onChangeText={(t) => {

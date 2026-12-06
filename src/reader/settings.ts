@@ -25,6 +25,8 @@ export interface ReaderSettings {
   keepAwake: boolean;
   /** Show chapters converted to natural Vietnamese ("thuần Việt", offline dictionary). */
   pureViet: boolean;
+  /** Show the Gemini "dịch mượt" version of chapters when one exists. */
+  showSmooth: boolean;
 }
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
@@ -45,6 +47,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   pageAnimation: true,
   keepAwake: true,
   pureViet: false,
+  showSmooth: true,
 };
 
 export const LIMITS = {

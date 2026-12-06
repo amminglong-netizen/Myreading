@@ -21,6 +21,8 @@ import { runtimeSettings, THEMES } from '@/reader/settings';
 import { ReadingSettingsPanel } from '@/reader/ReadingSettingsPanel';
 import { ThuanVietPanel } from '@/reader/ThuanVietPanel';
 import { converterForBook, useDictVersion } from '@/services/thuanViet';
+import { useSmoothJob } from '@/services/gemini';
+import { PolishedRepo } from '@/storage/repositories';
 import type { Converter } from '@/core/text/thuanViet';
 import { COPY_LIMIT_CHARS, displayNumber, planRange, rangeLabel, resolveChapter } from '@/reader/copyRange';
 import { TocList } from '@/ui/TocList';
@@ -47,8 +49,8 @@ interface PositionMsg {
 
 type SheetKind = 'settings' | 'toc' | 'more' | 'copy' | 'mark' | 'viet' | null;
 
-/** A chapter as displayed: the original text, or its "thuần Việt" version. */
-type ShownChapter = Chapter & { converted?: boolean };
+/** A chapter as displayed: the original, its offline "thuần Việt" version, or the Gemini "dịch mượt" version. */
+type ShownChapter = Chapter & { converted?: boolean; smooth?: boolean };
 
 function chapterText(ch: ShownChapter): string {
   return [ch.title, ...ch.paragraphs].join('\n\n');
@@ -159,6 +161,10 @@ export default function ReaderScreen() {
   const pureRef = useRef(settings.pureViet);
   const converter = useRef<Converter | null>(null);
   const convertedCache = useRef<Map<string, ShownChapter>>(new Map());
+  const showSmoothRef = useRef(settings.showSmooth);
+  const smoothCache = useRef<Map<string, string[] | null>>(new Map());
+  const [smoothIds, setSmoothIds] = useState<Set<string>>(new Set());
+  const smoothIdsRef = useRef<Set<string>>(new Set());
 
   const getChapter = useCallback(
     async (idx: number): Promise<ShownChapter | null> => {
@@ -173,7 +179,17 @@ export default function ReaderScreen() {
           }
         }
       }
-      if (!ch || !pureRef.current) return ch;
+      if (!ch) return ch;
+      // Gemini "dịch mượt" version first, when there is one.
+      if (showSmoothRef.current && smoothIdsRef.current.has(ch.id)) {
+        if (!smoothCache.current.has(ch.id)) {
+          const p = await PolishedRepo.get(ch.id);
+          smoothCache.current.set(ch.id, p && p.paragraphs.length === ch.paragraphs.length ? p.paragraphs : null);
+        }
+        const sm = smoothCache.current.get(ch.id);
+        if (sm) return { ...ch, paragraphs: sm, smooth: true };
+      }
+      if (!pureRef.current) return ch;
       // "Thuần Việt": converted on the fly (instant, offline); the stored text stays untouched.
       const hit = convertedCache.current.get(ch.id);
       if (hit) return hit;
@@ -196,7 +212,8 @@ export default function ReaderScreen() {
       index: ch.idx,
       title: ch.title,
       paragraphs: ch.paragraphs,
-      marks: bookmarksRef.current
+      // Highlights point into the original wording; not shown on the rewritten Gemini text.
+      marks: ch.smooth ? [] : bookmarksRef.current
         .filter((b) => b.kind === 'highlight' && b.chapterId === ch.id && b.endOffset !== null)
         .map((b) => ({ id: b.id, i: b.paragraph, start: b.charOffset, end: b.endOffset })),
     }),
@@ -219,6 +236,36 @@ export default function ReaderScreen() {
     const a = lastPosition.current?.anchor;
     await loadChapter(currentIdx.current, a ? { anchor: a } : { at: 'start' });
   }, [loadChapter]);
+
+  // Chapters with a Gemini version; re-render when the chapter being read just got one.
+  const smoothVersion = useSmoothJob((s) => s.version);
+  const contentShownRef = useRef(false);
+  useEffect(() => {
+    contentShownRef.current = contentShown;
+  }, [contentShown]);
+  useEffect(() => {
+    let alive = true;
+    PolishedRepo.ids(bookId).then((ids) => {
+      if (!alive) return;
+      const prev = smoothIdsRef.current;
+      smoothCache.current.clear();
+      smoothIdsRef.current = ids;
+      setSmoothIds(ids);
+      const cur = metasRef.current[currentIdx.current]?.id;
+      // Re-render when the chapter being read got (or lost) a Gemini version, or was re-translated.
+      const changed = cur ? ids.has(cur) !== prev.has(cur) || (ids.has(cur) && !useSmoothJob.getState().running) : false;
+      if (changed && contentShownRef.current && showSmoothRef.current) void reloadCurrent();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [bookId, smoothVersion, reloadCurrent]);
+
+  useEffect(() => {
+    if (showSmoothRef.current === settings.showSmooth) return;
+    showSmoothRef.current = settings.showSmooth;
+    if (contentShown) void reloadCurrent();
+  }, [settings.showSmooth, contentShown, reloadCurrent]);
 
   // A dictionary changed or the switch was flipped: re-render the chapter being read.
   const dictVersion = useDictVersion((s) => s.version);
@@ -657,7 +704,7 @@ export default function ReaderScreen() {
         <>
           <View pointerEvents="none" style={[styles.quietTop, { top: insets.top + 4, left: settings.paddingH, right: settings.paddingH }]}>
             <Text numberOfLines={1} style={[styles.quietText, { color: theme.muted }]}>
-              {settings.pureViet ? '✦ ' : ''}
+              {(settings.showSmooth && smoothIds.has(meta.id)) || settings.pureViet ? '✦ ' : ''}
               {meta.title}
             </Text>
           </View>
@@ -706,9 +753,9 @@ export default function ReaderScreen() {
               </Text>
             </View>
             <IconButton
-              name={settings.pureViet ? 'language' : 'language-outline'}
+              name={settings.pureViet || (meta && settings.showSmooth && smoothIds.has(meta.id)) ? 'language' : 'language-outline'}
               label="Thuần Việt"
-              color={settings.pureViet ? theme.accent : theme.chromeText}
+              color={settings.pureViet || (meta && settings.showSmooth && smoothIds.has(meta.id)) ? theme.accent : theme.chromeText}
               onPress={() => setSheet('viet')}
             />
             <IconButton
@@ -831,7 +878,24 @@ export default function ReaderScreen() {
       </Sheet>
 
       <Sheet visible={sheet === 'viet'} onClose={() => setSheet(null)} title="Thuần Việt" background={theme.chrome} textColor={theme.chromeText} height="80%">
-        <ThuanVietPanel bookId={bookId} enabled={settings.pureViet} onToggle={(v) => updateSettings({ pureViet: v })} theme={theme} />
+        <ThuanVietPanel
+          bookId={bookId}
+          enabled={settings.pureViet}
+          onToggle={(v) => updateSettings({ pureViet: v })}
+          theme={theme}
+          gemini={
+            meta
+              ? {
+                  chapterId: meta.id,
+                  chapterIdx: pos.idx,
+                  chapterTitle: meta.title,
+                  isSmooth: smoothIds.has(meta.id),
+                  showSmooth: settings.showSmooth,
+                  onToggleShow: (v) => updateSettings({ showSmooth: v }),
+                }
+              : null
+          }
+        />
       </Sheet>
 
       <Sheet visible={sheet === 'mark'} onClose={() => setSheet(null)} title="Đoạn đánh dấu" background={theme.chrome} textColor={theme.chromeText}>

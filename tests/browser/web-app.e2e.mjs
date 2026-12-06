@@ -229,6 +229,49 @@ await test('Thuần Việt: switch on converts the chapter offline; own dictiona
   await frame().locator('p', { hasText: 'còn có một nữ nhân trẻ tuổi' }).waitFor({ timeout: 10000 });
 });
 
+await test('Gemini dịch mượt: free key, translate the chapter (API mocked), toggle', async () => {
+  const seen = { key: null, model: null, prompt: '' };
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    const url = route.request().url();
+    seen.key = route.request().headers()['x-goog-api-key'];
+    if (url.includes('/models?')) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*' },
+        body: JSON.stringify({ models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-3.8-flash-lite', supportedGenerationMethods: ['generateContent'] }] }),
+      });
+    }
+    seen.model = /models\/([^:]+):generateContent/.exec(url)?.[1];
+    const body = JSON.parse(route.request().postData());
+    seen.prompt = body.systemInstruction.parts[0].text;
+    const user = body.contents[0].parts[0].text;
+    const lines = [...user.matchAll(/^\[(\d+)\] (.*)$/gm)].map((m) => `[${m[1]}] ✎ ${m[2]}`);
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*' },
+      body: JSON.stringify({ candidates: [{ content: { parts: [{ text: lines.join('\n') }] }, finishReason: 'STOP' }] }),
+    });
+  });
+  await page.reload();
+  await frame().locator('p').first().waitFor({ timeout: 15000 });
+  await page.mouse.click(195, 420);
+  await page.getByRole('button', { name: 'Thuần Việt' }).click();
+  await page.getByPlaceholder('Dán khoá Gemini (AIza…)').fill('AIzaSyTest-free-key-0123456789');
+  await page.getByRole('button', { name: 'Lưu khoá Gemini' }).click();
+  await page.getByRole('button', { name: 'Dịch mượt chương này' }).click();
+  await page.getByText('✦ Đã có bản dịch mượt').waitFor({ timeout: 15000 });
+  assert.equal(seen.key, 'AIzaSyTest-free-key-0123456789');
+  assert.equal(seen.model, 'gemini-3.8-flash');
+  assert.match(seen.prompt, /Cánh cửa bật tung sau một cú đá của hắn/);
+  await frame().locator('p', { hasText: '✎ Ở phía Đông' }).waitFor({ timeout: 10000 });
+  await shot('web-12-gemini.png');
+  await page.getByRole('switch').nth(1).click(); // hide the Gemini version
+  await frame().locator('p', { hasText: /^Ở phía Đông/ }).waitFor({ timeout: 10000 });
+  assert.equal(await frame().locator('p', { hasText: '✎' }).count(), 0);
+});
+
 await test('after an update (screen file missing) the app reloads itself instead of a black screen', async () => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const p = await ctx.newPage();
