@@ -11,7 +11,7 @@ ghép đoạn bị ngắt, **tự nhận diện chương** → đọc như app t
 - Mục lục, đánh dấu đã đọc, chỉnh sửa chương (đổi tên, gộp, tách, thêm, xoá ranh giới sai — không mất chữ).
 - Dấu trang, đánh dấu (highlight) đoạn văn, ghi chú; tiến độ lưu SQLite (WAL), khôi phục đúng vị trí sau khi tắt app.
 - **Nhập từ link truyện** (ví dụ metruyenchu.co …/chuong-402): xem trước, chọn khoảng chương, tải về đọc offline; “Tải thêm chương mới” sau này. Trên iPhone (bản web) dùng **dấu trang Safari “Lấy truyện”**: mở trang chương trên Safari → bấm dấu trang → chọn khoảng chương → lưu tệp `.novel.json` → Nhập ebook trong app. Không cần proxy; lần sau nhập gói mới thì app tự nối chương mới vào cùng cuốn.
-- **Biên tập bản convert bằng AI** (Claude API, khoá của bạn): viết lại câu convert thành tiếng Việt mượt, giữ thứ tự đoạn; bảng tên riêng theo truyện; bật/tắt bản biên tập khi đọc; chép/đọc offline.
+- **Thuần Việt** (miễn phí, offline): đổi từ/cụm từ convert sang tiếng Việt tự nhiên ngay khi đọc (từ điển có sẵn + từ điển riêng của bạn cho từng truyện và cho mọi truyện); bản gốc giữ nguyên, bật/tắt tức thì; sao chép lấy chữ đang hiển thị.
 - PDF scan: tự phát hiện, OCR tiếng Việt/Anh (Tesseract), **kiểm tra & sửa kết quả trước khi lưu**; trang nhận dạng kém bị loại thay vì tạo nội dung sai.
 
 ## Dùng ngay trên iPhone (bản web)

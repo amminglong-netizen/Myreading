@@ -187,9 +187,9 @@ await test('imports a novel from a chapter link (proxy mocked) and reads it', as
   const fake = (n) => `<html><head><title>Chương ${n}: Ma Vật ẩn thân ${n} - Thần Bí Khôi Phục - Mê Truyện Chữ</title></head><body>
     <h1>Chương ${n}: Ma Vật ẩn thân ${n}</h1><div>Mục lục</div><div id="chapter-content">
     <p>Ở phía Đông khu căn cứ, Phương Bình cùng Diêu Tuấn tụ hợp lần thứ ${n}.</p>
-    <p>Bên đối phương còn có một cô gái trẻ tuổi, người mặc áo Tshirt màu hồng.</p>
+    <p>Bên đối phương còn có một nữ nhân trẻ tuổi, người mặc áo Tshirt màu hồng.</p>
     <p>“Đây là em họ của ta, Diêu Đồng.”</p>
-    <p>Phương Bình gật đầu chào hỏi, trong lòng lại âm thầm tính toán chuyện ngày mai phải làm cho xong.</p>
+    <p>Phương Bình gật gật đầu chào hỏi, kỳ thật trong lòng lại âm thầm tính toán chuyện ngày mai phải làm cho xong.</p>
     <p>Gió đêm thổi qua bãi đất trống, mang theo mùi khói xe và tiếng còi xa xa của thành phố đang lên đèn.</p>
     <p>Ba người đứng thêm một lúc rồi cùng nhau đi về phía quán ăn nhỏ ở đầu con hẻm quen thuộc.</p></div></body></html>`;
   await page.route('https://corsproxy.io/**', (route) => {
@@ -210,33 +210,23 @@ await test('imports a novel from a chapter link (proxy mocked) and reads it', as
   await frame().locator('h1.ch-title', { hasText: 'Chương 402' }).waitFor({ timeout: 15000 });
 });
 
-await test('AI editing: key, edit the chapter (API mocked), toggle original/edited', async () => {
-  let body = null;
-  await page.route('https://api.anthropic.com/v1/messages', async (route) => {
-    body = JSON.parse(route.request().postData());
-    const headers = route.request().headers();
-    assert.equal(headers['anthropic-dangerous-direct-browser-access'], 'true');
-    const user = body.messages[0].content;
-    const lines = [...user.matchAll(/^\[(\d+)\] (.*)$/gm)].map((m) => `[${m[1]}] ✎ ${m[2]}`);
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      headers: { 'access-control-allow-origin': '*' },
-      body: JSON.stringify({ content: [{ type: 'text', text: lines.join('\n') }], usage: { input_tokens: 500, output_tokens: 400 }, stop_reason: 'end_turn' }),
-    });
+await test('Thuần Việt: switch on converts the chapter offline; own dictionary; switch off restores', async () => {
+  let external = 0;
+  page.on('request', (r) => {
+    if (!r.url().startsWith(origin)) external++;
   });
   await page.mouse.click(195, 420);
-  await page.getByRole('button', { name: 'Biên tập bằng AI' }).click();
-  await page.getByPlaceholder('sk-ant-…').fill('sk-ant-test-key');
-  await page.getByRole('button', { name: 'Lưu khoá' }).click();
-  await page.getByRole('button', { name: 'Biên tập chương này' }).click();
-  await page.getByText('✦ Đã có bản biên tập').waitFor({ timeout: 15000 });
-  assert.equal(body.model, 'claude-haiku-5-5');
-  await frame().locator('p', { hasText: '✎ Ở phía Đông' }).waitFor({ timeout: 10000 });
-  await shot('web-11-ai-panel.png');
-  await page.getByRole('switch').first().click(); // show original
-  await frame().locator('p', { hasText: /^Ở phía Đông/ }).waitFor({ timeout: 10000 });
-  assert.equal(await frame().locator('p', { hasText: '✎' }).count(), 0);
+  await page.getByRole('button', { name: 'Thuần Việt' }).click();
+  await page.getByRole('switch').first().click();
+  await frame().locator('p', { hasText: 'còn có một phụ nữ trẻ tuổi' }).waitFor({ timeout: 10000 });
+  await frame().locator('p', { hasText: 'Phương Bình gật đầu chào hỏi, thật ra trong lòng' }).waitFor({ timeout: 10000 });
+  await page.getByPlaceholder(/Lâm Phàm = Lâm Phạm/).fill('Diêu Đồng = Diêu Đồng Đồng');
+  await page.getByRole('button', { name: 'Lưu từ điển truyện' }).click();
+  await frame().locator('p', { hasText: 'em họ của ta, Diêu Đồng Đồng' }).waitFor({ timeout: 10000 });
+  await shot('web-11-thuan-viet.png');
+  assert.equal(external, 0, 'no network calls (offline, free)');
+  await page.getByRole('switch').first().click(); // back to the original
+  await frame().locator('p', { hasText: 'còn có một nữ nhân trẻ tuổi' }).waitFor({ timeout: 10000 });
 });
 
 await test('after an update (screen file missing) the app reloads itself instead of a black screen', async () => {
