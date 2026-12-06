@@ -195,6 +195,19 @@ describe('.novel.json packages from the Safari bookmarklet', () => {
     expect((await repos.ChaptersRepo.getById(ch2.id))!.paragraphs).toEqual(story(2));
   });
 
+  it('replaces a chapter saved with its paragraphs out of order', async () => {
+    const svc = require('../src/services/processing');
+    const r1 = await svc.importFiles([pkgFile('h.novel.json', 1, 2, { slug: 'truyen-d' })]);
+    const id = r1.packages[0].bookId;
+    const all = await repos.ChaptersRepo.getAllEditable(id);
+    const ch1 = all.find((c) => c.startPage === 1)!;
+    const mixed = [...story(1)].reverse();
+    await repos.ChaptersRepo.replaceAll(id, all.map((c) => (c.id === ch1.id ? { ...c, paragraphs: mixed } : c)));
+    const r2 = await svc.importFiles([pkgFile('i.novel.json', 1, 2, { slug: 'truyen-d' })]);
+    expect(r2.packages[0]).toMatchObject({ added: 0, repaired: [1] });
+    expect((await repos.ChaptersRepo.getById(ch1.id))!.paragraphs).toEqual(story(1));
+  });
+
   it('rejects JSON that is not a package', async () => {
     const svc = require('../src/services/processing');
     const path = join(tmp, 'x.json');

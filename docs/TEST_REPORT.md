@@ -13,7 +13,7 @@ Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrom
 | Ứng dụng + SQLite + dịch vụ (`tests/app.integration.test.ts`) | `npm test` | ✅ 13/13 |
 | Sao chép khoảng chương (`tests/copyRange.test.ts`) | `npm test` | ✅ 3/3 |
 | Trích nội dung trang web (`tests/webExtract.test.ts`) | `npm test` | ✅ 22/22 |
-| Nhập từ link + gói .novel.json (`tests/webImport.integration.test.ts`) | `npm test` | ✅ 9/9 |
+| Nhập từ link + gói .novel.json (`tests/webImport.integration.test.ts`) | `npm test` | ✅ 10/10 |
 | Thuần Việt: từ điển, giữ hoa/thường, nguyên từ, luật ngữ pháp, từ điển riêng (`tests/thuanViet.test.ts`) | `npm test` | ✅ 9/9 |
 | Dịch mượt Gemini, API giả lập (`tests/gemini.test.ts`) | `npm test` | ✅ 7/7 |
 | Runtime đọc truyện trong Chrome (`tests/browser/reader.browser.mjs`) | `npm run test:browser` | ✅ 17/17 |
@@ -22,7 +22,7 @@ Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrom
 | Đóng gói Metro → Hermes bytecode iOS + Android | `npx expo export -p ios -p android` | ✅ iOS 9,4 MB · Android 9,6 MB |
 | expo-doctor | `npx expo-doctor` | 18/20 (2 mục cần mạng tới exp.host, không phải lỗi dự án) |
 
-**Tổng: 177 test tự động (130 Jest + 17 runtime đọc + 18 end-to-end bản web + 12 end-to-end dấu trang Lấy truyện), tất cả đạt.**
+**Tổng: 178 test tự động (131 Jest + 17 runtime đọc + 18 end-to-end bản web + 12 end-to-end dấu trang Lấy truyện), tất cả đạt.**
 
 Bản web được kiểm tra đúng như GitHub Pages phục vụ (đường dẫn `/Myreading/`, trang 404 dự phòng): mở trang gốc → thư viện trống,
 nhập PDF qua hộp chọn tệp, xử lý, mở sách, chạm cạnh lật trang, mục lục, chuyển cuộn dọc, tải lại trang vẫn đúng vị trí,

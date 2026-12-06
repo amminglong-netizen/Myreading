@@ -52,6 +52,15 @@ export interface PackageImportResult {
   skipped: number[];
 }
 
+/** Same paragraphs in another order (a chapter saved scrambled by an older grabber). */
+function reordered(saved: string[], fresh: string[]): boolean {
+  if (saved.length !== fresh.length || saved.length < 2) return false;
+  if (saved.every((p, i) => p === fresh[i])) return false;
+  const a = [...saved].sort();
+  const b = [...fresh].sort();
+  return a.every((p, i) => p === b[i]);
+}
+
 const bareTitle = (t: string) => {
   const h = parseHeading(t);
   return !h || (h.kind === 'chapter' && !h.name);
@@ -113,7 +122,7 @@ export async function importWebPackage(pkg: WebPackage): Promise<PackageImportRe
         const fresh = incoming.get(n);
         const cleaned = cleanStoryParagraphs(ch.paragraphs, { title: ch.title, novelTitle, number: n });
         // Replace when the saved copy is junk, or the new one is clearly more complete (half chapters).
-        if (fresh && (!isSubstantial(cleaned) || storyChars(fresh.paragraphs) > storyChars(cleaned) * 1.1)) {
+        if (fresh && (!isSubstantial(cleaned) || storyChars(fresh.paragraphs) > storyChars(cleaned) * 1.1 || reordered(cleaned, fresh.paragraphs))) {
           next = { ...fresh, id: ch.id, readAt: ch.readAt };
         } else {
           if (cleaned.length !== ch.paragraphs.length && isSubstantial(cleaned)) next = { ...next, paragraphs: cleaned };
