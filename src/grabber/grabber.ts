@@ -119,28 +119,55 @@ let hadError = false;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Sites limit fast readers: after an empty/limited answer, fetch the next chapters one by one, slower. */
+let slowFor = 0;
+let setStatus: (text: string) => void = () => undefined;
+/** Waits before retrying a chapter the site refused to serve (≈ 1 minute in total). */
+const BACKOFF = [3000, 8000, 15000, 30000];
+
+/** Short description of a page without story text (for the error report). */
+function describePage(html: string): string {
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const text = (doc.body?.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    return `tiêu đề “${doc.title.trim().slice(0, 80)}”, chữ: “${text}”`;
+  } catch {
+    return '';
+  }
+}
+
 async function fetchChapter(url: string, n: number): Promise<FetchResult> {
   let pageLoaded = false;
   let note = '';
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt <= BACKOFF.length; attempt++) {
+    let wait = BACKOFF[attempt] ?? 0;
     try {
       const res = await fetch(url, { credentials: 'include' });
       if (res.status === 404 || res.status === 410) return 'not-found';
       if (res.ok) {
         pageLoaded = true;
-        const c = extractChapter(await res.text(), { expected: n, url });
+        const html = await res.text();
+        const c = extractChapter(html, { expected: n, url });
         if (substantial(c)) return c;
-        // Story filled in by JavaScript → read the rendered page.
-        const r = await renderedChapter(url, n);
-        if (r.chapter) return r.chapter;
-        note = r.note;
+        if (attempt === 0) {
+          // Story filled in by JavaScript → read the rendered page (once).
+          const r = await renderedChapter(url, n);
+          if (r.chapter) return r.chapter;
+        }
+        note = `trang không có nội dung chương (${describePage(html)})`;
       } else {
         note = `HTTP ${res.status}`;
+        const after = parseInt(res.headers.get('retry-after') ?? '', 10);
+        if ((res.status === 429 || res.status === 503) && Number.isFinite(after)) wait = Math.max(wait, Math.min(after, 60) * 1000);
       }
     } catch (e) {
       note = `lỗi mạng: ${e instanceof Error ? e.message : String(e)}`;
     }
-    await sleep(1000 * (attempt + 1));
+    if (attempt === BACKOFF.length) break;
+    // Probably reading too fast for the site: slow down and try again.
+    slowFor = 15;
+    setStatus(`Trang yêu cầu đọc chậm lại — chờ ${Math.round(wait / 1000)} giây rồi thử lại chương ${n}…`);
+    await sleep(wait);
   }
   grabLog.push(`Chương ${n} (${url}): ${note}`);
   hadError = true;
@@ -225,6 +252,8 @@ function run() {
     };
     progress.style.display = 'block';
     status.style.color = C.text;
+    setStatus = (text) => (status.textContent = text);
+    slowFor = 0;
     // The page has finished loading by now: read it again.
     here = extractChapter(document.documentElement.outerHTML, { slug: parsed.slug, expected: parsed.number, url: location.href });
     const got: PackageChapter[] = [];
@@ -249,17 +278,18 @@ function run() {
         return true;
       };
       if (!parsed.titled) {
-        // Links like …/chuong-123: fetch 3 chapters at a time.
+        // Links like …/chuong-123: fetch 3 chapters at a time (one at a time while the site wants us slower).
         for (let n = a; n <= b && !stop && !ended; ) {
-          const nums = [n, n + 1, n + 2].filter((k) => k <= b);
+          const nums = (slowFor > 0 ? [n] : [n, n + 1, n + 2]).filter((k) => k <= b);
           n += nums.length;
           const results = await Promise.all(
             nums.map((k) => (k === parsed.number && substantial(here) ? Promise.resolve<FetchResult>(here) : fetchChapter(chapterUrl(parsed.template, k), k))),
           );
           for (let i = 0; i < results.length; i++) if (!accept(nums[i], results[i])) break;
           bar.style.width = `${Math.round((got.length / total) * 100)}%`;
-          status.textContent = progressText();
-          await sleep(200);
+          status.textContent = progressText() + (slowFor > 0 ? ' (đang tải chậm theo yêu cầu của trang)' : '');
+          if (slowFor > 0) slowFor -= nums.length;
+          await sleep(slowFor > 0 ? 1500 : 200);
         }
       } else if (a < parsed.number) {
         ended = `Trang này có tên chương trong link nên phải bắt đầu từ chương đang mở. Hãy mở chương ${a} rồi bấm lại.`;
@@ -281,7 +311,8 @@ function run() {
           }
           n = parseChapterUrl(next)?.number ?? n + 1;
           url = next;
-          await sleep(100);
+          if (slowFor > 0) slowFor--;
+          await sleep(slowFor > 0 ? 1500 : 100);
         }
       }
     } catch (e) {

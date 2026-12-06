@@ -17,11 +17,11 @@ Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrom
 | Biên tập AI, API giả lập (`tests/ai.test.ts`) | `npm test` | ✅ 7/7 |
 | Runtime đọc truyện trong Chrome (`tests/browser/reader.browser.mjs`) | `npm run test:browser` | ✅ 17/17 |
 | Bản web end-to-end trong Chrome giả lập iPhone (`tests/browser/web-app.e2e.mjs`) | `node tests/browser/web-app.e2e.mjs` | ✅ 17/17 |
-| Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 9/9 |
+| Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 10/10 |
 | Đóng gói Metro → Hermes bytecode iOS + Android | `npx expo export -p ios -p android` | ✅ iOS 9,4 MB · Android 9,6 MB |
 | expo-doctor | `npx expo-doctor` | 18/20 (2 mục cần mạng tới exp.host, không phải lỗi dự án) |
 
-**Tổng: 164 test tự động (121 Jest + 17 runtime đọc + 17 end-to-end bản web + 9 end-to-end dấu trang Lấy truyện), tất cả đạt.**
+**Tổng: 165 test tự động (121 Jest + 17 runtime đọc + 17 end-to-end bản web + 10 end-to-end dấu trang Lấy truyện), tất cả đạt.**
 
 Bản web được kiểm tra đúng như GitHub Pages phục vụ (đường dẫn `/Myreading/`, trang 404 dự phòng): mở trang gốc → thư viện trống,
 nhập PDF qua hộp chọn tệp, xử lý, mở sách, chạm cạnh lật trang, mục lục, chuyển cuộn dọc, tải lại trang vẫn đúng vị trí,
@@ -55,6 +55,10 @@ tự tải lại một lần khi thiếu tệp, màn hình lỗi chung có nút 
 Đợt 8 (05/12): apptruyenchu.app báo HTTP 500 cho chương 2, 3 — link mỗi chương có tên riêng (…/chuong-2-ten-chuong) nên không đoán được.
 Đã sửa: nhận ra kiểu link này và đi theo nút “Chương sau” của từng trang; mẫu link lưu bỏ phần tên (khoá ổn định để nối truyện); nhớ link thật của chương kế tiếp cho nút “Mở chương … trên Safari”.
 Test e2e: trang giả lập link có tên chương, link sai trả HTTP 500 → lấy đủ 1–4, dừng khi hết nút Chương sau, lấy khoảng 2–3 từ chương 1.
+
+Đợt 9 (06/12): truyendich.us — chương 1–12 lấy được, 13–15 báo “trang không có nội dung chương” dù trang có chữ (kiểm tra lại từ ngoài: chương 13 có nội dung) → trang giới hạn tốc độ.
+Đã sửa: khi trang trả trang trống/HTTP lỗi, chờ tăng dần (3, 8, 15, 30 giây) rồi thử lại, và tải từng chương một, chậm hơn, cho 15 chương tiếp theo rồi tăng tốc lại; báo cáo lỗi kèm tiêu đề và đoạn chữ của trang nhận được.
+Test e2e: trang trả 5 trang trống sau 4 yêu cầu nhanh → vẫn lấy đủ 8 chương.
 
 Đợt 3 (01/12): nhập từ link (8 test trích nội dung + 5 test tích hợp với website giả lập: proxy lỗi → proxy khác, dừng ở chương cuối, tải thêm, proxy riêng, huỷ bản biên tập khi sửa chương), biên tập AI (7 test: header gọi API từ trình duyệt, giữ thứ tự đoạn, lỗi khoá/hết tiền, tự thử lại khi quá tải), và 2 test end-to-end trên bản web (nhập link → đọc; nhập khoá → biên tập → bật/tắt bản gốc).
 

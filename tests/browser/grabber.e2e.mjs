@@ -47,6 +47,7 @@ let requests = 0;
 let vip = 0; // a locked chapter: page loads but never has story text
 let blockFetch = false; // anti-bot: script requests get 403, page visits work
 let blockAll = false;
+let limiter = null; // rate limit: after `after` chapter requests, the next `empty` ones get a page without story
 let split = false; // the site sends half the chapter; its script adds the rest (and a TTS widget)
 const hits = new Map();
 // Looks like the site in the user's screenshot: breadcrumb with (double-encoded) &rsaquo;, reader
@@ -97,7 +98,11 @@ const site = createServer((req, res) => {
   const dest = req.headers['sec-fetch-dest'];
   if (blockAll || (blockFetch && dest === 'empty')) return res.writeHead(403, { 'content-type': 'text/html' }).end('<h1>Forbidden</h1>');
   // Chapter 5 answers the first (too fast) request with an empty shell.
-  const withStory = n !== vip && !(n === 5 && hits.get(n) === 1);
+  let withStory = n !== vip && !(n === 5 && hits.get(n) === 1);
+  if (limiter && limiter.seen++ >= limiter.after && limiter.served < limiter.empty) {
+    limiter.served++;
+    withStory = false;
+  }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(chapterPage(n, withStory));
 });
 await Promise.all([new Promise((r) => app.listen(0, r)), new Promise((r) => site.listen(0, r))]);
@@ -106,11 +111,12 @@ const siteOrigin = `http://127.0.0.1:${site.address().port}`;
 
 const results = [];
 async function test(name, fn) {
+  if (process.env.ONLY && !name.includes(process.env.ONLY) && !name.startsWith('import screen')) return;
   try {
     await fn();
     results.push(['PASS', name]);
   } catch (e) {
-    results.push(['FAIL', name, e.message.split('\n')[0]]);
+    results.push(['FAIL', name, e.message.split('\n').slice(0, 3).join(' | ')]);
   }
 }
 
@@ -185,6 +191,20 @@ await test('bookmarklet on a chapter page downloads chapters (incl. JS-rendered)
     assert.equal(c.title, `Chương ${c.n}: Ma Vật ${c.n}`, `chapter ${c.n} title`);
   }
   assert.ok(hits.get(5) >= 2, 'chapter 5 was retried after an empty answer');
+});
+
+await test('a site that limits fast readers (empty pages after a burst) → slows down and gets every chapter', async () => {
+  limiter = { after: 4, empty: 5, seen: 0, served: 0 };
+  try {
+    const r = await grab(1, 1, 8);
+    assert.match(r.status, /^Xong 8 chương\./);
+    const pkg = JSON.parse(readFileSync(r.path, 'utf8'));
+    assert.deepEqual(pkg.chapters.map((c) => c.n), [1, 2, 3, 4, 5, 6, 7, 8]);
+    for (const c of pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n));
+    assert.equal(limiter.served, 5, 'the limited answers really happened');
+  } finally {
+    limiter = null;
+  }
 });
 
 await test('a locked/empty chapter stops the download there instead of saving junk', async () => {
