@@ -68,6 +68,8 @@ Thêm luật trật tự từ offline (3 test) và Dịch mượt bằng Gemini:
 metruyenchu.com.vn: đoạn bị đảo thứ tự khi lấy (chống sao chép). Đã sửa: đọc trang theo thứ tự hiển thị trên màn hình (sắp anh em theo vị trí, bỏ chữ ẩn); nếu mã nguồn khác thứ tự hiển thị thì đọc mọi chương dưới dạng trang đã hiển thị.
 Test e2e: đoạn xáo trộn trong mã nguồn + CSS order + đoạn mồi ẩn → gói đúng thứ tự, không có đoạn mồi.
 Lỗi do chính bản này gây ra (phản hồi dùng thật: “đảo tùm lum”): sắp đoạn theo vị trí trên màn hình làm đảo đoạn ở trang trình bày theo cột/lật ngang, và kéo cả truyện sang chế độ đọc trang. Đã sửa: chỉ đảo lại khi trang dùng CSS `order` trong flex/grid, không bao giờ sắp theo vị trí. Thêm test e2e trang chia cột (test này hỏng ở bản lỗi, đạt ở bản sửa).
+Đợt 12 (07/12, metruyenchu.co vẫn đảo đoạn): mã nguồn trang đúng thứ tự (đã kiểm tra), chính trang đang mở bị script chống sao chép xáo trộn; bản trước lấy chương đang mở từ trang hiển thị và còn chuyển cả truyện sang đọc trang hiển thị.
+Đã sửa: mọi chương (kể cả chương đang mở) đều lấy từ mã nguồn trang; bỏ chế độ đọc trang hiển thị; chỉ dùng trang hiển thị khi mã nguồn không có chữ. Test e2e mô phỏng đúng kiểu xáo trộn này (hỏng ở bản cũ, đạt ở bản mới).
 
 Đợt 3 (01/12): nhập từ link (8 test trích nội dung + 5 test tích hợp với website giả lập: proxy lỗi → proxy khác, dừng ở chương cuối, tải thêm, proxy riêng, huỷ bản biên tập khi sửa chương), biên tập AI (7 test: header gọi API từ trình duyệt, giữ thứ tự đoạn, lỗi khoá/hết tiền, tự thử lại khi quá tải), và 2 test end-to-end trên bản web (nhập link → đọc; nhập khoá → biên tập → bật/tắt bản gốc).
 

@@ -47,7 +47,7 @@ let requests = 0;
 let vip = 0; // a locked chapter: page loads but never has story text
 let blockFetch = false; // anti-bot: script requests get 403, page visits work
 let blockAll = false;
-let shuffle = false; // anti-copy: paragraphs shuffled in the source, put back in order by CSS flex 'order', plus a hidden decoy
+let shuffle = false; // anti-copy (metruyenchu.co): the page source is in order; a script shuffles the paragraphs on the open page
 let columns = false; // reader laid out in CSS columns (horizontal pages): order must NOT change
 let limiter = null; // rate limit: after `after` chapter requests, the next `empty` ones get a page without story
 let split = false; // the site sends half the chapter; its script adds the rest (and a TTS widget)
@@ -65,11 +65,14 @@ function chapterPage(n, withStory) {
   }
   if (shuffle && withStory) {
     const title = `Chương ${n}: Ma Vật ${n}`;
-    const ps = paras(n).map((p, i) => ({ p, i }));
-    const mixed = [ps[3], ps[0], ps[5], ps[2], ps[4], ps[1]];
-    const body = mixed.map(({ p, i }) => `<p style="order:${i}">${p}</p>`).join('') + '<p style="display:none">Đoạn mồi ẩn để chống sao chép, người đọc không nhìn thấy dòng này đâu.</p>';
+    const body = paras(n).map((p) => `<p>${p}</p>`).join('');
+    // After load: move paragraphs around in the page and put them back visually with CSS order.
+    const script = `<script>(function(){var c=document.getElementById('chapter-content');var ps=[].slice.call(c.children);
+      ps.forEach(function(p,i){p.style.order=i});c.style.display='flex';c.style.flexDirection='column';
+      [3,0,5,2,4,1].forEach(function(i){c.appendChild(ps[i])});
+      var d=document.createElement('p');d.style.position='absolute';d.style.left='-9999px';d.textContent='Đoạn mồi chống sao chép, nằm ngoài màn hình, người đọc không thấy dòng này.';c.appendChild(d);})()</script>`;
     return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title} - ${NOVEL}</title></head><body><h1>${title}</h1>
-      <div id="chapter-content" style="display:flex;flex-direction:column">${body}</div></body></html>`;
+      <div id="chapter-content">${body}</div>${script}</body></html>`;
   }
   if (split && withStory) {
     const all = [title, ...paras(n)].map((p) => `<p>${p}</p>`);
@@ -235,7 +238,7 @@ await test('a reader laid out in columns keeps the paragraph order (no reorderin
   }
 });
 
-await test('anti-copy shuffled paragraphs (CSS order) + hidden decoy → chapters in on-screen order', async () => {
+await test('the open page is shuffled by an anti-copy script → chapters (incl. the open one) come from the page source, in order', async () => {
   shuffle = true;
   try {
     const r = await grab(2, 2, 4);

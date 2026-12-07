@@ -85,7 +85,7 @@ function visualHtml(doc: Document): string {
       if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BR|IMG|SVG)$/i.test(el.tagName)) return;
       const cs = win.getComputedStyle(el);
       const text = (el.textContent ?? '').trim();
-      if (text && (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.fontSize) === 0 || cs.opacity === '0')) {
+      if (text && (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.fontSize) === 0)) {
         hidden.push(i);
         return;
       }
@@ -121,9 +121,6 @@ function visualHtml(doc: Document): string {
   }
 }
 
-/** How chapters are read: the page source (fast), or rendered pages in on-screen order (shuffling sites). */
-let mode: 'fetch' | 'frame' = 'fetch';
-const frameMode = () => mode === 'frame';
 
 /**
  * Fallback for pages whose story is filled in by JavaScript: open the chapter in a hidden
@@ -200,12 +197,7 @@ async function fetchChapter(url: string, n: number): Promise<FetchResult> {
   let note = '';
   for (let attempt = 0; attempt <= BACKOFF.length; attempt++) {
     let wait = BACKOFF[attempt] ?? 0;
-    if (mode === 'frame') {
-      const r = await renderedChapter(url, n);
-      if (r.chapter) return r.chapter;
-      note = r.note;
-      pageLoaded = true;
-    } else try {
+    try {
       const res = await fetch(url, { credentials: 'include' });
       if (res.status === 404 || res.status === 410) return 'not-found';
       if (res.ok) {
@@ -239,31 +231,6 @@ async function fetchChapter(url: string, n: number): Promise<FetchResult> {
   throw new Error(`Không tải được chương ${n}: ${note}.`);
 }
 
-/**
- * If the page source has the paragraphs in a different order than the screen (anti-copy
- * shuffling), read every chapter as a rendered page in on-screen order.
- */
-async function checkOrder(here: ExtractedChapter): Promise<void> {
-  if (!substantial(here)) return;
-  try {
-    const res = await fetch(location.href, { credentials: 'include' });
-    if (!res.ok) return;
-    const raw = extractChapter(await res.text(), { expected: null });
-    if (!substantial(raw)) return;
-    const seen = new Set(here.paragraphs);
-    const common = raw.paragraphs.filter((p) => seen.has(p));
-    if (common.length < Math.min(raw.paragraphs.length, here.paragraphs.length) * 0.6) return;
-    const inScreenOrder = here.paragraphs.filter((p) => common.includes(p));
-    if (common.some((p, i) => p !== inScreenOrder[i])) {
-      mode = 'frame';
-      grabLog.push('Trang xáo trộn thứ tự đoạn trong mã nguồn → đọc theo thứ tự hiển thị trên màn hình (chậm hơn một chút).');
-      setStatus('Trang này xáo trộn thứ tự đoạn — đọc theo thứ tự hiển thị…');
-    }
-  } catch {
-    // keep the fast mode
-  }
-}
-
 function run() {
   if (document.getElementById(ID)) return;
   const parsed = parseChapterUrl(location.href);
@@ -271,7 +238,7 @@ function run() {
     alert('Novel Reader: hãy mở một trang CHƯƠNG truyện (link dạng …/chuong-123) rồi bấm lại dấu trang “Lấy truyện”.');
     return;
   }
-  let here = extractChapter(visualHtml(document), { slug: parsed.slug, expected: parsed.number, url: location.href });
+  const here = extractChapter(visualHtml(document), { slug: parsed.slug, expected: parsed.number, url: location.href });
   const novelTitle = here.novelTitle ?? titleFromSlug(parsed.slug);
 
   const overlay = el('div', {
@@ -344,9 +311,8 @@ function run() {
     setStatus = (text) => (status.textContent = text);
     slowFor = 0;
     // The page has finished loading by now: read it again.
-    here = extractChapter(visualHtml(document), { slug: parsed.slug, expected: parsed.number, url: location.href });
-    mode = 'fetch';
-    await checkOrder(here);
+    // Chapters are always read from the page source (as the server sends it). The open page is
+    // not used: anti-copy scripts may shuffle its paragraphs on screen.
     const got: PackageChapter[] = [];
     let ended = '';
     const total = b - a + 1;
@@ -371,10 +337,10 @@ function run() {
       if (!parsed.titled) {
         // Links like …/chuong-123: fetch 3 chapters at a time (one at a time while the site wants us slower).
         for (let n = a; n <= b && !stop && !ended; ) {
-          const nums = (slowFor > 0 || frameMode() ? [n] : [n, n + 1, n + 2]).filter((k) => k <= b);
+          const nums = (slowFor > 0 ? [n] : [n, n + 1, n + 2]).filter((k) => k <= b);
           n += nums.length;
           const results = await Promise.all(
-            nums.map((k) => (k === parsed.number && substantial(here) ? Promise.resolve<FetchResult>(here) : fetchChapter(chapterUrl(parsed.template, k), k))),
+            nums.map((k) => fetchChapter(k === parsed.number ? location.href : chapterUrl(parsed.template, k), k)),
           );
           for (let i = 0; i < results.length; i++) if (!accept(nums[i], results[i])) break;
           bar.style.width = `${Math.round((got.length / total) * 100)}%`;
@@ -388,7 +354,7 @@ function run() {
         // Links like …/chuong-2-ten-chuong: follow each page's "next chapter" link.
         let n = parsed.number;
         let url: string = location.href;
-        let first: ExtractedChapter | null = substantial(here) ? here : null;
+        let first: ExtractedChapter | null = null;
         while (!stop && n <= b) {
           const r: FetchResult = first ?? (await fetchChapter(url, n));
           first = null;

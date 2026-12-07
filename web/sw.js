@@ -1,5 +1,5 @@
 /* Offline support for the web build: hashed bundles cache-first, pages network-first. */
-const CACHE = 'novel-reader-mxcegbdo';
+const CACHE = 'novel-reader-mxd0c96t';
 const SCOPE = self.registration.scope;
 
 self.addEventListener('install', (e) => {
