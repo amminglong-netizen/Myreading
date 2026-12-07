@@ -14,7 +14,7 @@ import {
 } from '../services/gemini';
 
 const FAMILIES: { id: ModelFamily; label: string; hint: string }[] = [
-  { id: 'gemma', label: 'Gemma', hint: 'Model mở của Google: nhiều lượt miễn phí nhất mỗi ngày (hàng nghìn lượt). Câu văn tốt, có thể kém Flash một chút.' },
+  { id: 'gemma', label: 'Gemma', hint: 'Model mở của Google: nhiều lượt miễn phí nhất mỗi ngày. Chậm hơn (tự suy nghĩ trước khi viết, khoảng 1–3 phút mỗi chương); câu văn có thể kém Flash một chút.' },
   { id: 'flash', label: 'Flash', hint: 'Câu văn hay nhất, nhưng gói miễn phí chỉ có ít lượt mỗi ngày.' },
   { id: 'lite', label: 'Flash-Lite', hint: 'Nhẹ hơn Flash, nhiều lượt hơn Flash; ít lượt hơn Gemma.' },
 ];
@@ -106,6 +106,12 @@ export function GeminiSection({
               <Text style={{ color: theme.chromeText, fontSize: 14 }} numberOfLines={1}>
                 Đang dịch {mine.done}/{mine.total} · {mine.current}
               </Text>
+              {mine.detail ? (
+                <Text style={muted} numberOfLines={2}>
+                  {mine.detail}
+                  {mine.model ? ` · ${mine.model}` : ''}
+                </Text>
+              ) : null}
               <ProgressBar value={mine.total ? (mine.done + 0.3) / mine.total : 0.1} track={theme.border} color={theme.accent} />
               <Button compact kind="ghost" title="Dừng sau chương này" onPress={cancelSmooth} />
             </View>

@@ -15,7 +15,7 @@ Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrom
 | Trích nội dung trang web (`tests/webExtract.test.ts`) | `npm test` | ✅ 22/22 |
 | Nhập từ link + gói .novel.json (`tests/webImport.integration.test.ts`) | `npm test` | ✅ 11/11 |
 | Thuần Việt: từ điển, giữ hoa/thường, nguyên từ, luật ngữ pháp, từ điển riêng (`tests/thuanViet.test.ts`) | `npm test` | ✅ 9/9 |
-| Dịch mượt Gemini, API giả lập (`tests/gemini.test.ts`) | `npm test` | ✅ 8/8 |
+| Dịch mượt Gemini, API giả lập (`tests/gemini.test.ts`) | `npm test` | ✅ 10/10 |
 | Runtime đọc truyện trong Chrome (`tests/browser/reader.browser.mjs`) | `npm run test:browser` | ✅ 17/17 |
 | Bản web end-to-end trong Chrome giả lập iPhone (`tests/browser/web-app.e2e.mjs`) | `node tests/browser/web-app.e2e.mjs` | ✅ 18/18 |
 | Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 9/9 |
@@ -23,7 +23,7 @@ Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrom
 | Đóng gói Metro → Hermes bytecode iOS + Android | `npx expo export -p ios -p android` | ✅ iOS 9,4 MB · Android 9,6 MB |
 | expo-doctor | `npx expo-doctor` | 18/20 (2 mục cần mạng tới exp.host, không phải lỗi dự án) |
 
-**Tổng: 187 test tự động (133 Jest + 17 runtime đọc + 18 end-to-end bản web + 9 end-to-end Lấy truyện + 10 bố cục trang), tất cả đạt.**
+**Tổng: 189 test tự động (135 Jest + 17 runtime đọc + 18 end-to-end bản web + 9 end-to-end Lấy truyện + 10 bố cục trang), tất cả đạt.**
 
 Bản web được kiểm tra đúng như GitHub Pages phục vụ (đường dẫn `/Myreading/`, trang 404 dự phòng): mở trang gốc → thư viện trống,
 nhập PDF qua hộp chọn tệp, xử lý, mở sách, chạm cạnh lật trang, mục lục, chuyển cuộn dọc, tải lại trang vẫn đúng vị trí,
@@ -79,6 +79,7 @@ Mất đoạn đầu của chương đang mở (metruyenchu.co): bản đầu l�
 Test e2e trên trang giả lập “bẩn” (quảng cáo xen giữa, bình luận, menu, liên quan, dòng tên web, script xáo đoạn trang đang mở, chữ cách bằng <br>, chương hiện bằng JS), 38 chương tải trong vài giây, chương khoá, link có tên chương; 10 bố cục trang phổ biến.
 
 Đợt 15 (07/12): Gemini hết lượt miễn phí nhanh → thêm lựa chọn model **Gemma** (mặc định; cùng khoá, nhiều lượt miễn phí/ngày hơn hẳn Flash), Flash, Flash-Lite. Gemma: tự chọn bản lớn nhất, mới nhất; lời nhắc đặt vào tin nhắn (Gemma không nhận chỉ dẫn hệ thống riêng); nhóm chương nhỏ hơn (≤ 14.000 chữ) vì giới hạn token/phút thấp hơn. Test: chọn model Gemma, lời nhắc trong tin nhắn; e2e mặc định dùng gemma-4-31b-it.
+Phản hồi dùng thật: Gemma “đứng” — Gemma 4 trên Gemini API luôn tự suy nghĩ trước khi trả lời nên rất chậm, app không hiện gì trong lúc chờ. Đã sửa: nhận câu trả lời dạng luồng (SSE) và hiện tiến độ (“đang suy nghĩ”, “đang viết … ký tự”, “đang chờ … giây”); quá 2,5 phút không có dữ liệu thì dừng và báo; yêu cầu Gemma 4 nghĩ ít (`thinkingLevel: low`, bị từ chối thì gửi lại không có); chọn bản Gemma nhanh (26b-a4b); Gemma dịch 1 chương/lượt, đoạn ≤ 7.000 chữ. Test: luồng SSE (Node + trình duyệt), bỏ phần suy nghĩ, tiến độ, thử lại khi bị từ chối thinkingLevel.
 
 Đợt 3 (01/12): nhập từ link (8 test trích nội dung + 5 test tích hợp với website giả lập: proxy lỗi → proxy khác, dừng ở chương cuối, tải thêm, proxy riêng, huỷ bản biên tập khi sửa chương), biên tập AI (7 test: header gọi API từ trình duyệt, giữ thứ tự đoạn, lỗi khoá/hết tiền, tự thử lại khi quá tải), và 2 test end-to-end trên bản web (nhập link → đọc; nhập khoá → biên tập → bật/tắt bản gốc).
 

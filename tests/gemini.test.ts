@@ -17,7 +17,7 @@ describe('Gemini dịch mượt', () => {
     expect(pickModel(names, true)).toBe('gemini-3.8-flash-lite');
     expect(pickModel(['models/gemini-4-argon'], false)).toBeNull();
     const gemma = ['models/gemma-3-27b-it', 'models/gemma-4-26b-a4b-it', 'models/gemma-4-31b-it', 'models/gemma-3n-e4b-it', 'models/gemini-3.8-flash', 'models/embeddinggemma-300m'];
-    expect(pickModel(gemma, 'gemma')).toBe('gemma-4-31b-it');
+    expect(pickModel(gemma, 'gemma')).toBe('gemma-4-26b-a4b-it'); // fastest of the newest
     expect(pickModel(['models/gemma-3-4b-it', 'models/gemma-3-27b-it', 'models/gemma-3-12b-it'], 'gemma')).toBe('gemma-3-27b-it');
     expect(pickModel(['models/gemini-3.8-flash'], 'gemma')).toBeNull();
   });
@@ -37,7 +37,7 @@ describe('Gemini dịch mượt', () => {
     });
     const out = await smoothParagraphs(['Hắn đích kiếm rơi xuống đất.', 'Cái kia đạo cửa bị đá văng.'], { apiKey: 'AIza-test', model: 'gemini-3.8-flash', glossary: '' });
     expect(out).toEqual(['Thanh kiếm của hắn rơi xuống đất.', 'Cánh cửa bật tung.']);
-    expect(calls[0].url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
+    expect(calls[0].url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse');
     expect(calls[0].init.headers['x-goog-api-key']).toBe('AIza-test');
     expect(calls[0].url).not.toContain('AIza');
     const body = JSON.parse(calls[0].init.body);
@@ -54,7 +54,40 @@ describe('Gemini dịch mượt', () => {
     });
     await smoothParagraphs(['Hắn đích kiếm rơi xuống đất.'], { apiKey: 'k', model: 'gemma-4-31b-it', glossary: '' });
     expect(body.systemInstruction).toBeUndefined();
+    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'low' }); // think less = answer sooner
     expect(body.contents[0].parts[0].text).toMatch(/^Bạn là dịch giả[\s\S]*GIỮ NGUYÊN cách xưng hô[\s\S]*---\n\nDịch mượt các đoạn sau:\n\n\[1\] Hắn đích kiếm/);
+  });
+  it('Gemma: if "think less" is refused, retries without it', async () => {
+    const bodies: any[] = [];
+    (global as any).fetch = jest.fn(async (_url: string, init: any) => {
+      bodies.push(JSON.parse(init.body));
+      return bodies.length === 1 ? err(400, { error: { message: 'Thinking level is not supported for this model.' } }) : ok('[1] xong');
+    });
+    expect(await smoothParagraphs(['a'], { apiKey: 'k', model: 'gemma-4-26b-a4b-it', glossary: '' })).toEqual(['xong']);
+    expect(bodies[0].generationConfig.thinkingConfig).toBeDefined();
+    expect(bodies[1].generationConfig.thinkingConfig).toBeUndefined();
+  });
+  it('reads a streamed answer, skipping the model\'s thoughts, with live progress', async () => {
+    const events = [
+      { candidates: [{ content: { parts: [{ text: 'suy nghĩ…', thought: true }] } }] },
+      { candidates: [{ content: { parts: [{ text: '[1] Thanh kiếm ' }] } }] },
+      { candidates: [{ content: { parts: [{ text: 'của hắn.\n[2] Cánh cửa bật tung.' }] }, finishReason: 'STOP' }] },
+    ];
+    const enc = new TextEncoder();
+    (global as any).fetch = jest.fn(async () => {
+      const stream = new ReadableStream({
+        start(c) {
+          for (const e of events) c.enqueue(enc.encode(`data: ${JSON.stringify(e)}\r\n\r\n`));
+          c.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    });
+    const seen: { chars: number; thinking: boolean }[] = [];
+    const out = await smoothParagraphs(['a', 'b'], { apiKey: 'k', model: 'gemini-3.8-flash', glossary: '', onProgress: (p) => seen.push(p) });
+    expect(out).toEqual(['Thanh kiếm của hắn.', 'Cánh cửa bật tung.']);
+    expect(seen[0]).toEqual({ chars: 0, thinking: true });
+    expect(seen[seen.length - 1].chars).toBeGreaterThan(seen[1].chars);
   });
   it('explains a finished daily quota, a content block and missing paragraphs', async () => {
     (global as any).fetch = jest.fn(async () => err(429, { error: { status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded for metric: generate_content_free_tier_requests, limit: 20, GenerateRequestsPerDayPerProjectPerModel' } }));

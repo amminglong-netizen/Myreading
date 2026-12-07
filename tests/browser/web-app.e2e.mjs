@@ -230,7 +230,7 @@ await test('Thuần Việt: switch on converts the chapter offline; own dictiona
 });
 
 await test('Gemini dịch mượt: free key, translate the chapter (API mocked), toggle', async () => {
-  const seen = { key: null, model: null, prompt: '' };
+  const seen = { key: null, model: null, prompt: '', thinking: null };
   await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
     const url = route.request().url();
     seen.key = route.request().headers()['x-goog-api-key'];
@@ -242,16 +242,24 @@ await test('Gemini dịch mượt: free key, translate the chapter (API mocked),
         body: JSON.stringify({ models: ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it'].map((m) => ({ name: `models/${m}`, supportedGenerationMethods: ['generateContent'] })) }),
       });
     }
-    seen.model = /models\/([^:]+):generateContent/.exec(url)?.[1];
+    seen.model = /models\/([^:]+):streamGenerateContent/.exec(url)?.[1];
     const body = JSON.parse(route.request().postData());
     seen.prompt = body.systemInstruction?.parts[0].text ?? body.contents[0].parts[0].text;
+    seen.thinking = body.generationConfig.thinkingConfig?.thinkingLevel;
     const user = body.contents[0].parts[0].text;
     const lines = [...user.matchAll(/^\[(\d+)\] (.*)$/gm)].map((m) => `[${m[1]}] ✎ ${m[2]}`);
+    // Streamed answer (server-sent events), like the real API: a "thought" first, then the text in pieces.
+    const half = Math.ceil(lines.length / 2);
+    const events = [
+      { candidates: [{ content: { parts: [{ text: 'Đang suy nghĩ về bản dịch…', thought: true }] } }] },
+      { candidates: [{ content: { parts: [{ text: lines.slice(0, half).join('\n') + '\n' }] } }] },
+      { candidates: [{ content: { parts: [{ text: lines.slice(half).join('\n') }] }, finishReason: 'STOP' }] },
+    ];
     await route.fulfill({
       status: 200,
-      contentType: 'application/json',
+      contentType: 'text/event-stream',
       headers: { 'access-control-allow-origin': '*' },
-      body: JSON.stringify({ candidates: [{ content: { parts: [{ text: lines.join('\n') }] }, finishReason: 'STOP' }] }),
+      body: events.map((e) => `data: ${JSON.stringify(e)}\r\n\r\n`).join(''),
     });
   });
   await page.reload();
@@ -263,7 +271,8 @@ await test('Gemini dịch mượt: free key, translate the chapter (API mocked),
   await page.getByRole('button', { name: 'Dịch mượt chương này' }).click();
   await page.getByText('✦ Đã có bản dịch mượt').waitFor({ timeout: 15000 });
   assert.equal(seen.key, 'AIzaSyTest-free-key-0123456789');
-  assert.equal(seen.model, 'gemma-4-31b-it', 'Gemma by default (most free requests)');
+  assert.equal(seen.model, 'gemma-4-26b-a4b-it', 'Gemma by default (most free requests), fastest variant');
+  assert.equal(seen.thinking, 'low');
   assert.match(seen.prompt, /Cánh cửa bật tung sau một cú đá của hắn/);
   await frame().locator('p', { hasText: '✎ Ở phía Đông' }).waitFor({ timeout: 10000 });
   await shot('web-12-gemini.png');

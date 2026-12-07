@@ -168,7 +168,9 @@ export function pickModel(names: string[], family: ModelFamily | boolean): strin
       .filter((n) => /^gemma-\d/.test(n) && /-it\b/.test(n) && !/(embedding|vision|\de\d+b|-3n-)/.test(n));
     const version = (n: string) => parseFloat(/gemma-(\d+(?:\.\d+)?)/.exec(n)?.[1] ?? '0');
     const size = (n: string) => Math.max(0, ...[...n.matchAll(/(\d+)b/g)].map((m) => parseInt(m[1], 10)));
-    gemma.sort((a, b) => version(b) - version(a) || size(b) - size(a));
+    // Fastest first: the mixture-of-experts variant (e.g. 26b-a4b runs only ~4B parameters per word).
+    const moe = (n: string) => (/-a\d+b/.test(n) ? 1 : 0);
+    gemma.sort((a, b) => version(b) - version(a) || moe(b) - moe(a) || size(b) - size(a));
     return gemma[0] ?? null;
   }
   const lite = family === true || family === 'lite';
@@ -222,43 +224,135 @@ function retryDelayMs(body: any): number {
   return Number.isFinite(s) ? s * 1000 : 0;
 }
 
-export async function callGemini(apiKey: string, model: string, system: string, user: string): Promise<string> {
+/** Live progress of a request: characters of answer received so far, or "thinking". */
+export type Progress = (p: { chars: number; thinking: boolean; waitingSeconds?: number }) => void;
+
+/** Models that rejected the "think less" option (asked once, then left out). */
+const noThinkingConfig = new Set<string>();
+
+/** No data for this long while streaming → give up (the request is stuck). */
+const STALL_MS = 150_000;
+
+function parseAnswer(body: any): { text: string; finish: string; block: string } {
+  const list = Array.isArray(body) ? body : [body];
+  let text = '';
+  let finish = '';
+  let block = '';
+  for (const b of list) {
+    const cand = b?.candidates?.[0];
+    for (const p of cand?.content?.parts ?? []) if (!p?.thought) text += p?.text ?? '';
+    finish = cand?.finishReason ?? finish;
+    block = b?.promptFeedback?.blockReason ?? block;
+  }
+  return { text, finish, block };
+}
+
+/** Reads a server-sent-events answer, reporting progress; aborts when it stalls. */
+async function readStream(res: Response, onProgress?: Progress, abort?: AbortController): Promise<{ text: string; finish: string; block: string }> {
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  const events: any[] = [];
+  let text = '';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => abort?.abort(), STALL_MS);
+  };
+  arm();
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      arm();
+      buf += decoder.decode(value, { stream: true });
+      let i: number;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line.startsWith('data:')) continue;
+        try {
+          const ev = JSON.parse(line.slice(5).trim());
+          events.push(ev);
+          const parts = ev?.candidates?.[0]?.content?.parts ?? [];
+          const thinking = parts.length > 0 && parts.every((p: any) => p?.thought);
+          for (const p of parts) if (!p?.thought) text += p?.text ?? '';
+          onProgress?.({ chars: text.length, thinking });
+        } catch {
+          // partial / keep-alive line
+        }
+      }
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  return parseAnswer(events);
+}
+
+export async function callGemini(apiKey: string, model: string, system: string, user: string, onProgress?: Progress): Promise<string> {
   if (!apiKey.trim()) throw new GeminiError('Chưa có khoá Gemini. Hãy nhập khoá trong phần Thuần Việt.', 'no-key');
   for (let attempt = 1; ; attempt++) {
-    const { res, body } = await request(`${BASE}/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey.trim() },
-      body: JSON.stringify({
-        // Gemma models take no separate system instruction: it goes first in the message.
-        ...(isGemma(model) ? {} : { systemInstruction: { parts: [{ text: system }] } }),
-        contents: [{ role: 'user', parts: [{ text: isGemma(model) ? `${system}\n\n---\n\n${user}` : user }] }],
-        generationConfig: { temperature: 0.5 },
-        // Novels have fights and romance: block only clearly harmful content.
-        safetySettings: ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT'].map(
-          (category) => ({ category, threshold: 'BLOCK_ONLY_HIGH' }),
-        ),
-      }),
-    });
-    if (res.ok) {
-      const cand = body?.candidates?.[0];
-      const text = (cand?.content?.parts ?? []).map((p: any) => (p?.thought ? '' : (p?.text ?? ''))).join('');
-      if (!text) {
-        const reason = body?.promptFeedback?.blockReason ?? cand?.finishReason ?? '';
-        if (/SAFETY|PROHIBITED|BLOCK|RECITATION/i.test(reason)) throw new GeminiError('Gemini từ chối dịch đoạn này (bộ lọc nội dung của Google).', 'blocked');
-        throw new GeminiError('Gemini không trả về nội dung. Hãy thử lại.', 'bad-output');
-      }
-      return text;
+    const gemma = isGemma(model);
+    // Gemma 4 "thinks" before answering, which is slow: ask it to think as little as possible.
+    const thinkLess = gemma && /^gemma-4/.test(model) && !noThinkingConfig.has(model);
+    const abort = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+    let res: Response;
+    try {
+      res = await fetch(`${BASE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+        method: 'POST',
+        signal: abort?.signal,
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey.trim() },
+        body: JSON.stringify({
+          // Gemma models take no separate system instruction: it goes first in the message.
+          ...(gemma ? {} : { systemInstruction: { parts: [{ text: system }] } }),
+          contents: [{ role: 'user', parts: [{ text: gemma ? `${system}\n\n---\n\n${user}` : user }] }],
+          generationConfig: { temperature: 0.5, ...(thinkLess ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) },
+          // Novels have fights and romance: block only clearly harmful content.
+          safetySettings: ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT'].map(
+            (category) => ({ category, threshold: 'BLOCK_ONLY_HIGH' }),
+          ),
+        }),
+      });
+    } catch {
+      throw new GeminiError('Không kết nối được tới Gemini. Kiểm tra mạng rồi thử lại.', 'network');
     }
-    const msg: string = body?.error?.message ?? '';
+    if (res.ok) {
+      let answer: { text: string; finish: string; block: string };
+      try {
+        const sse = /event-stream/.test(res.headers?.get?.('content-type') ?? '') && !!res.body?.getReader;
+        answer = sse ? await readStream(res, onProgress, abort) : parseAnswer(await res.json());
+      } catch {
+        if (abort?.signal.aborted) throw new GeminiError('Model trả lời quá chậm (đứng hơn 2 phút). Hãy thử lại, hoặc chọn Flash-Lite.', 'network');
+        throw new GeminiError('Mất kết nối giữa chừng. Hãy thử lại.', 'network');
+      }
+      if (!answer.text) {
+        if (/SAFETY|PROHIBITED|BLOCK|RECITATION/i.test(answer.block || answer.finish)) throw new GeminiError('Gemini từ chối dịch đoạn này (bộ lọc nội dung của Google).', 'blocked');
+        throw new GeminiError('Model không trả về nội dung. Hãy thử lại.', 'bad-output');
+      }
+      return answer.text;
+    }
+    let body: any = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    const msg: string = (Array.isArray(body) ? body[0] : body)?.error?.message ?? '';
+    if (res.status === 400 && thinkLess && /think/i.test(msg)) {
+      noThinkingConfig.add(model);
+      continue;
+    }
     if (res.status === 400 && /api key/i.test(msg)) throw new GeminiError('Khoá Gemini không đúng.', 'auth');
     if (res.status === 401 || res.status === 403) throw new GeminiError('Khoá Gemini không đúng hoặc chưa được phép dùng Gemini API.', 'auth');
-    if (res.status === 404) throw new GeminiError(`Model ${model} không còn dùng được — hãy bấm “Chọn lại model”.`, 'model');
+    if (res.status === 404) throw new GeminiError(`Model ${model} không còn dùng được — hãy chọn model khác.`, 'model');
     if (res.status === 429) {
       if (/per ?day|PerDay|daily/i.test(JSON.stringify(body ?? ''))) {
-        throw new GeminiError('Hết lượt miễn phí hôm nay của model này. Hãy chọn model “Gemma” (nhiều lượt nhất) hoặc mai dịch tiếp.', 'quota-day');
+        throw new GeminiError('Hết lượt miễn phí hôm nay của model này. Hãy chọn model khác hoặc mai dịch tiếp.', 'quota-day');
       }
       if (attempt < 4) {
-        await sleep(Math.max(retryDelayMs(body), 15000 * attempt));
+        const wait = Math.max(retryDelayMs(Array.isArray(body) ? body[0] : body), 15000 * attempt);
+        onProgress?.({ chars: 0, thinking: false, waitingSeconds: Math.round(wait / 1000) });
+        await sleep(wait);
         continue;
       }
       throw new GeminiError('Gửi quá nhiều yêu cầu trong một phút — đợi một lát rồi thử lại.', 'rate');
@@ -272,11 +366,12 @@ export async function callGemini(apiKey: string, model: string, system: string, 
 }
 
 /** Rewrites a chapter's paragraphs. Paragraph count and order are preserved. */
-export async function smoothParagraphs(paragraphs: string[], opts: { apiKey: string; model: string; glossary: string }): Promise<string[]> {
+export async function smoothParagraphs(paragraphs: string[], opts: { apiKey: string; model: string; glossary: string; onProgress?: Progress }): Promise<string[]> {
   const out = [...paragraphs];
   let missing = 0;
-  for (const chunk of chunkParagraphs(paragraphs)) {
-    const map = parseNumbered(await callGemini(opts.apiKey, opts.model, SYSTEM_PROMPT, buildUserMessage(chunk, opts.glossary)));
+  // Gemma is slow (it thinks first): smaller pieces answer sooner.
+  for (const chunk of chunkParagraphs(paragraphs, isGemma(opts.model) ? 7000 : 20000)) {
+    const map = parseNumbered(await callGemini(opts.apiKey, opts.model, SYSTEM_PROMPT, buildUserMessage(chunk, opts.glossary), opts.onProgress));
     for (const p of chunk) {
       const t = map.get(p.n);
       if (t) out[p.n - 1] = t;
@@ -295,11 +390,11 @@ export async function smoothParagraphs(paragraphs: string[], opts: { apiKey: str
  */
 export async function smoothChapters(
   chapters: { title: string; paragraphs: string[] }[],
-  opts: { apiKey: string; model: string; glossary: string },
+  opts: { apiKey: string; model: string; glossary: string; onProgress?: Progress },
 ): Promise<(string[] | null)[]> {
   if (chapters.length === 1) return [await smoothParagraphs(chapters[0].paragraphs, opts)];
   const { text, owner } = buildBatchMessage(chapters, opts.glossary);
-  const map = parseNumbered(await callGemini(opts.apiKey, opts.model, SYSTEM_PROMPT, text));
+  const map = parseNumbered(await callGemini(opts.apiKey, opts.model, SYSTEM_PROMPT, text, opts.onProgress));
   const out = chapters.map((ch) => [...ch.paragraphs]);
   const missing = chapters.map(() => 0);
   for (let n = 1; n < owner.length; n++) {
@@ -314,7 +409,7 @@ export async function smoothChapters(
 // ---------- chapter jobs ----------
 
 interface JobState {
-  running: { bookId: string; done: number; total: number; current: string } | null;
+  running: { bookId: string; done: number; total: number; current: string; detail?: string; model?: string } | null;
   error: string | null;
   cancel: boolean;
   version: number;
@@ -348,14 +443,25 @@ export async function smoothRange(bookId: string, fromIdx: number, count: number
     const glossary = await getBookDict(bookId);
     // 2–3 chapters per request, by length.
     // Gemma has a lower tokens-per-minute limit: smaller groups.
-    for (const group of planBatches(metas.map((m) => m.charCount), isGemma(model) ? 14000 : 24000)) {
+    useSmoothJob.setState((st) => ({ running: st.running && { ...st.running, model } }));
+    // Live status: "thinking", "writing … characters", or waiting for the per-minute limit.
+    const onProgress: Progress = ({ chars, thinking, waitingSeconds }) => {
+      const detail = waitingSeconds
+        ? `Đang chờ ${waitingSeconds} giây (giới hạn mỗi phút của gói miễn phí)…`
+        : thinking || chars === 0
+          ? 'Model đang suy nghĩ…'
+          : `Đang viết… ${chars.toLocaleString('vi-VN')} ký tự`;
+      useSmoothJob.setState((st) => ({ running: st.running && { ...st.running, detail } }));
+    };
+    // Gemma is slow (it thinks first): one chapter per request.
+    for (const group of planBatches(metas.map((m) => m.charCount), 24000, isGemma(model) ? 1 : 3)) {
       if (useSmoothJob.getState().cancel) break;
       const chs = (await Promise.all(group.map((i) => ChaptersRepo.getById(metas[i].id)))).filter((c): c is Chapter => !!c && c.paragraphs.length > 0);
-      useSmoothJob.setState((st) => ({ running: st.running && { ...st.running, current: chs.map((c) => c.title).join(' · ') } }));
-      const results = await smoothChapters(chs, { apiKey: s.apiKey, model, glossary });
+      useSmoothJob.setState((st) => ({ running: st.running && { ...st.running, current: chs.map((c) => c.title).join(' · '), detail: 'Đang gửi…' } }));
+      const results = await smoothChapters(chs, { apiKey: s.apiKey, model, glossary, onProgress });
       for (let k = 0; k < chs.length; k++) {
         // An incomplete chapter in a shared answer: translate it alone.
-        const paragraphs = results[k] ?? (await smoothParagraphs(chs[k].paragraphs, { apiKey: s.apiKey, model, glossary }));
+        const paragraphs = results[k] ?? (await smoothParagraphs(chs[k].paragraphs, { apiKey: s.apiKey, model, glossary, onProgress }));
         await PolishedRepo.put({ chapterId: chs[k].id, bookId, paragraphs, model, createdAt: Date.now() });
       }
       n += group.length;
