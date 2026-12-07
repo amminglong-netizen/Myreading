@@ -6,7 +6,7 @@
  *
  * Built by scripts/build-runtimes.mjs into public/grabber.js (served next to the web app).
  */
-import { chapterUrl, extractChapter, isSubstantial, parseChapterUrl, titleFromSlug, type ExtractedChapter } from '../core/web/extract';
+import { chapterUrl, extractChapter, parseChapterUrl, titleFromSlug, type ExtractedChapter } from './extractV1';
 import { buildPackage, packageFileName, type PackageChapter } from '../core/web/package';
 
 const ID = 'novel-reader-grabber';
@@ -59,106 +59,38 @@ function numberInput(value: number): HTMLInputElement {
   return i;
 }
 
-/** Real chapter text, not just the page shell (breadcrumb, toolbar, "loading…"). */
-const substantial = (c: ExtractedChapter) => isSubstantial(c.paragraphs);
-
-interface Rendered {
-  chapter: ExtractedChapter | null;
-  note: string;
-}
+/** Real chapter text, not just a breadcrumb or a "loading…" placeholder. */
+const substantial = (c: ExtractedChapter) => c.paragraphs.length >= 3 || c.paragraphs.join('').length >= 300;
 
 /**
- * The page as a reader sees it: anti-copy sites shuffle paragraphs in the page source and put
- * them back in order with CSS flex/grid "order", or hide decoy text. This returns the HTML with
- * such children in display order and invisible elements removed. Nothing else is moved.
+ * Some sites fill the chapter text with JavaScript, so the raw HTML has no story text.
+ * Fallback: open the chapter in a hidden same-origin iframe and read the rendered page.
  */
-function visualHtml(doc: Document): string {
-  const win = doc.defaultView;
-  const body = doc.body;
-  if (!win || !body) return doc.documentElement.outerHTML;
-  const els = Array.from(body.querySelectorAll('*'));
-  els.forEach((el, i) => el.setAttribute('data-nr-i', String(i)));
-  const hidden: number[] = [];
-  const reorder: { parent: number; order: number[] }[] = [];
-  try {
-    els.forEach((el, i) => {
-      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BR|IMG|SVG)$/i.test(el.tagName)) return;
-      const cs = win.getComputedStyle(el);
-      const text = (el.textContent ?? '').trim();
-      if (text && (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.fontSize) === 0)) {
-        hidden.push(i);
-        return;
-      }
-      // Only undo explicit CSS reordering (flex/grid "order"). Never sort by position: pages laid
-      // out in columns or horizontal pages would be scrambled.
-      if (!/(flex|grid)/.test(cs.display)) return;
-      const kids = Array.from(el.children);
-      if (kids.length < 2) return;
-      const orders = kids.map((k) => parseInt(win.getComputedStyle(k).order, 10) || 0);
-      if (orders.every((o) => o === 0)) return;
-      const idx = kids.map((k, j) => ({ id: Number(k.getAttribute('data-nr-i')), o: orders[j], j }));
-      idx.sort((x, y) => x.o - y.o || x.j - y.j);
-      if (/reverse/.test(cs.flexDirection)) idx.reverse();
-      reorder.push({ parent: i, order: idx.map((x) => x.id) });
-    });
-    const clone = doc.documentElement.cloneNode(true) as HTMLElement;
-    const at = (i: number) => clone.querySelector(`[data-nr-i="${i}"]`);
-    // Children before parents, so moved subtrees are already in order.
-    for (const r of reorder.reverse()) {
-      const parent = at(r.parent);
-      if (!parent) continue;
-      for (const id of r.order) {
-        const child = at(id);
-        if (child && child.parentElement === parent) parent.appendChild(child);
-      }
-    }
-    for (const id of hidden) at(id)?.remove();
-    clone.querySelectorAll(`#${ID}, iframe`).forEach((el) => el.remove());
-    clone.querySelectorAll('[data-nr-i]').forEach((el) => el.removeAttribute('data-nr-i'));
-    return clone.outerHTML;
-  } finally {
-    els.forEach((el) => el.removeAttribute('data-nr-i'));
-  }
-}
-
-
-/**
- * Fallback for pages whose story is filled in by JavaScript: open the chapter in a hidden
- * same-origin iframe and read the rendered page.
- */
-function renderedChapter(url: string, n: number): Promise<Rendered> {
+function renderedChapter(url: string, timeoutMs = 15000): Promise<ExtractedChapter | null> {
   return new Promise((resolve) => {
     const frame = document.createElement('iframe');
-    // A real width so the page lays out like on a phone (needed for on-screen order).
-    Object.assign(frame.style, { position: 'fixed', width: '400px', height: '700px', left: '-10000px', top: '0', opacity: '0', pointerEvents: 'none' });
+    Object.assign(frame.style, { position: 'fixed', width: '1px', height: '1px', left: '-10px', top: '-10px', opacity: '0', pointerEvents: 'none' });
     const started = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let loadedAt = 0;
-    const out: Rendered = { chapter: null, note: 'trang không có nội dung chương' };
-    const finish = () => {
+    const finish = (c: ExtractedChapter | null) => {
       clearTimeout(timer);
       frame.remove();
-      resolve(out);
+      resolve(c);
     };
     const poll = () => {
       try {
         const doc = frame.contentDocument;
-        if (doc?.body && loadedAt) {
-          const c = extractChapter(visualHtml(doc), { expected: n, url });
-          if (substantial(c)) {
-            out.chapter = c;
-            return finish();
-          }
+        if (doc?.body) {
+          const c = extractChapter(doc.documentElement.outerHTML);
+          if (substantial(c)) return finish(c);
         }
       } catch {
-        out.note = 'trang chuyển sang tên miền khác';
-        return finish();
+        return finish(null); // cross-origin redirect
       }
-      if (Date.now() - started > 15000 || (loadedAt && Date.now() - loadedAt > 5000)) return finish();
-      timer = setTimeout(poll, 400);
+      if (Date.now() - started > timeoutMs) return finish(null);
+      timer = setTimeout(poll, 500);
     };
     frame.onload = () => {
-      loadedAt = Date.now();
       clearTimeout(timer);
       timer = setTimeout(poll, 300);
     };
@@ -168,67 +100,25 @@ function renderedChapter(url: string, n: number): Promise<Rendered> {
   });
 }
 
-type FetchResult = ExtractedChapter | 'not-found' | { empty: true; detail: string };
-
-const grabLog: string[] = [];
-let hadError = false;
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** Sites limit fast readers: after an empty/limited answer, fetch the next chapters one by one, slower. */
-let slowFor = 0;
-let setStatus: (text: string) => void = () => undefined;
-/** Waits before retrying a chapter the site refused to serve (≈ 1 minute in total). */
-const BACKOFF = [3000, 8000, 15000, 30000];
-
-/** Short description of a page without story text (for the error report). */
-function describePage(html: string): string {
-  try {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const text = (doc.body?.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
-    return `tiêu đề “${doc.title.trim().slice(0, 80)}”, chữ: “${text}”`;
-  } catch {
-    return '';
-  }
-}
-
-async function fetchChapter(url: string, n: number): Promise<FetchResult> {
-  let pageLoaded = false;
-  let note = '';
-  for (let attempt = 0; attempt <= BACKOFF.length; attempt++) {
-    let wait = BACKOFF[attempt] ?? 0;
+async function fetchChapter(template: string, n: number): Promise<ExtractedChapter | 'not-found'> {
+  const url = chapterUrl(template, n);
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const res = await fetch(url, { credentials: 'include' });
-      if (res.status === 404 || res.status === 410) return 'not-found';
+      if (res.status === 404) return 'not-found';
       if (res.ok) {
-        pageLoaded = true;
-        const html = await res.text();
-        const c = extractChapter(html, { expected: n, url });
+        const c = extractChapter(await res.text());
         if (substantial(c)) return c;
-        if (attempt === 0) {
-          // Story filled in by JavaScript → read the rendered page (once).
-          const r = await renderedChapter(url, n);
-          if (r.chapter) return r.chapter;
-        }
-        note = `trang không có nội dung chương (${describePage(html)})`;
-      } else {
-        note = `HTTP ${res.status}`;
-        const after = parseInt(res.headers.get('retry-after') ?? '', 10);
-        if ((res.status === 429 || res.status === 503) && Number.isFinite(after)) wait = Math.max(wait, Math.min(after, 60) * 1000);
+        const rendered = await renderedChapter(url);
+        if (rendered) return rendered;
+        if (c.paragraphs.length) return c;
       }
-    } catch (e) {
-      note = `lỗi mạng: ${e instanceof Error ? e.message : String(e)}`;
+    } catch {
+      // retry
     }
-    if (attempt === BACKOFF.length) break;
-    // Probably reading too fast for the site: slow down and try again.
-    slowFor = 15;
-    setStatus(`Trang yêu cầu đọc chậm lại — chờ ${Math.round(wait / 1000)} giây rồi thử lại chương ${n}…`);
-    await sleep(wait);
+    await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
   }
-  grabLog.push(`Chương ${n} (${url}): ${note}`);
-  hadError = true;
-  if (pageLoaded) return { empty: true, detail: note };
-  throw new Error(`Không tải được chương ${n}: ${note}.`);
+  throw new Error(`Không tải được chương ${n}.`);
 }
 
 function run() {
@@ -238,7 +128,7 @@ function run() {
     alert('Novel Reader: hãy mở một trang CHƯƠNG truyện (link dạng …/chuong-123) rồi bấm lại dấu trang “Lấy truyện”.');
     return;
   }
-  const here = extractChapter(visualHtml(document), { slug: parsed.slug, expected: parsed.number, url: location.href });
+  const here = extractChapter(document.documentElement.outerHTML, { slug: parsed.slug });
   const novelTitle = here.novelTitle ?? titleFromSlug(parsed.slug);
 
   const overlay = el('div', {
@@ -268,7 +158,7 @@ function run() {
   card.appendChild(titleInput);
 
   const info = el('div', { color: C.muted, fontSize: '14px', lineHeight: '20px' });
-  info.textContent = substantial(here)
+  info.textContent = here.paragraphs.length
     ? `Trang này: ${here.title ?? `Chương ${parsed.number}`} (${here.paragraphs.length} đoạn).`
     : 'Chưa đọc được nội dung trang này — vẫn thử tải các chương.';
   card.appendChild(info);
@@ -308,86 +198,31 @@ function run() {
     };
     progress.style.display = 'block';
     status.style.color = C.text;
-    setStatus = (text) => (status.textContent = text);
-    slowFor = 0;
-    // The page has finished loading by now: read it again.
-    // Chapters are always read from the page source (as the server sends it). The open page is
-    // not used: anti-copy scripts may shuffle its paragraphs on screen.
     const got: PackageChapter[] = [];
     let ended = '';
     const total = b - a + 1;
-    let lastNext: { n: number; url: string } | null = null;
     try {
-      const progressText = () => `Đã lấy ${got.length}/${total} chương · ${got[got.length - 1]?.title ?? ''}`;
-      const accept = (n: number, r: FetchResult): boolean => {
-        if (r === 'not-found') {
-          ended = `Hết chương ở ${n - 1}.`;
-          return false;
-        }
-        if ('empty' in r) {
-          ended = `Chương ${n} không lấy được nội dung (${r.detail}) — đã dừng ở đây. Lần sau bấm lại từ chương ${n}.`;
-          return false;
-        }
-        if (n >= a) {
-          got.push({ n, title: r.title ?? `Chương ${n}`, paragraphs: r.paragraphs });
-          lastNext = r.nextUrl ? { n: parseChapterUrl(r.nextUrl)?.number ?? n + 1, url: r.nextUrl } : null;
-        }
-        return true;
-      };
-      if (!parsed.titled) {
-        // Links like …/chuong-123: fetch 3 chapters at a time (one at a time while the site wants us slower).
-        for (let n = a; n <= b && !stop && !ended; ) {
-          const nums = (slowFor > 0 ? [n] : [n, n + 1, n + 2]).filter((k) => k <= b);
-          n += nums.length;
-          const results = await Promise.all(
-            nums.map((k) => fetchChapter(k === parsed.number ? location.href : chapterUrl(parsed.template, k), k)),
-          );
-          for (let i = 0; i < results.length; i++) if (!accept(nums[i], results[i])) break;
-          bar.style.width = `${Math.round((got.length / total) * 100)}%`;
-          status.textContent = progressText() + (slowFor > 0 ? ' (đang tải chậm theo yêu cầu của trang)' : '');
-          if (slowFor > 0) slowFor -= nums.length;
-          await sleep(slowFor > 0 ? 1500 : 200);
-        }
-      } else if (a < parsed.number) {
-        ended = `Trang này có tên chương trong link nên phải bắt đầu từ chương đang mở. Hãy mở chương ${a} rồi bấm lại.`;
-      } else {
-        // Links like …/chuong-2-ten-chuong: follow each page's "next chapter" link.
-        let n = parsed.number;
-        let url: string = location.href;
-        let first: ExtractedChapter | null = null;
-        while (!stop && n <= b) {
-          const r: FetchResult = first ?? (await fetchChapter(url, n));
-          first = null;
-          if (!accept(n, r)) break;
-          bar.style.width = `${Math.round((got.length / total) * 100)}%`;
-          status.textContent = n < a ? `Đang đi tới chương ${a}… (chương ${n})` : progressText();
-          const next = (r as ExtractedChapter).nextUrl;
-          if (!next) {
-            if (n < b) ended = `Không thấy nút “Chương sau” ở chương ${n} — có thể đã hết truyện.`;
+      for (let n = a; n <= b && !stop && !ended; n += 3) {
+        const nums = [n, n + 1, n + 2].filter((k) => k <= b);
+        const results = await Promise.all(
+          nums.map((k) => (k === parsed.number && substantial(here) ? Promise.resolve(here) : fetchChapter(parsed.template, k))),
+        );
+        for (let i = 0; i < results.length; i++) {
+          const r = results[i];
+          if (r === 'not-found') {
+            ended = `Hết chương ở ${nums[i] - 1}.`;
             break;
           }
-          n = parseChapterUrl(next)?.number ?? n + 1;
-          url = next;
-          if (slowFor > 0) slowFor--;
-          await sleep(slowFor > 0 ? 1500 : 100);
+          got.push({ n: nums[i], title: r.title ?? `Chương ${nums[i]}`, paragraphs: r.paragraphs });
         }
+        bar.style.width = `${Math.round((got.length / total) * 100)}%`;
+        status.textContent = `Đã lấy ${got.length}/${total} chương · ${got[got.length - 1]?.title ?? ''}`;
+        await new Promise((r) => setTimeout(r, 200));
       }
     } catch (e) {
       ended = `${e instanceof Error ? e.message : e} Đã dừng.`;
     }
     start.style.display = 'none';
-    if (hadError) {
-      const copyLog = button('Sao chép chi tiết lỗi (gửi cho người hỗ trợ)', false);
-      copyLog.onclick = () => {
-        const report = [`Trang: ${location.href}`, `Trình duyệt: ${navigator.userAgent}`, ...grabLog].join('\n');
-        navigator.clipboard?.writeText(report).then(
-          () => (copyLog.textContent = 'Đã sao chép ✓'),
-          () => prompt('Sao chép nội dung này:', report),
-        );
-      };
-      actions.appendChild(copyLog);
-      actions.style.display = 'flex';
-    }
     if (!got.length) {
       status.textContent = ended || 'Không lấy được chương nào.';
       status.style.color = C.danger;
@@ -399,7 +234,6 @@ function run() {
       source: parsed.template,
       host: location.hostname,
       chapters: got,
-      next: lastNext,
     });
     const name = packageFileName(pkg, parsed.slug);
     const blob = new Blob([JSON.stringify(pkg)], { type: 'application/json' });
