@@ -38,6 +38,9 @@ describe('Gemini dịch mượt', () => {
     expect(calls[0].url).not.toContain('AIza');
     const body = JSON.parse(calls[0].init.body);
     expect(body.systemInstruction.parts[0].text).toContain('Cánh cửa bật tung sau một cú đá của hắn.');
+    // Keeps the convert's forms of address (ta/ngươi…), never tôi/bạn.
+    expect(body.systemInstruction.parts[0].text).toMatch(/GIỮ NGUYÊN cách xưng hô của bản convert: ta, ngươi, hắn, nàng/);
+    expect(body.systemInstruction.parts[0].text).toMatch(/KHÔNG đổi sang tôi, bạn/);
   });
   it('explains a finished daily quota, a content block and missing paragraphs', async () => {
     (global as any).fetch = jest.fn(async () => err(429, { error: { status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded for metric: generate_content_free_tier_requests, limit: 20, GenerateRequestsPerDayPerProjectPerModel' } }));

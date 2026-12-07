@@ -51,9 +51,10 @@ Nhiệm vụ: viết lại TỪNG ĐOẠN thành tiếng Việt tự nhiên, mư
 - Đảo trật tự định ngữ, trạng ngữ theo thói quen tiếng Việt; lược từ thừa ("đích", "liền", "cái" vô nghĩa).
 - Thay "cái" và lượng từ Trung bằng lượng từ tiếng Việt phù hợp (thanh kiếm, cánh cửa, tòa lầu, ngọn núi...).
 - Câu bị động "bị" kiểu Trung nên chuyển thành câu chủ động hoặc cách nói tự nhiên.
-- Giảm lặp đại từ; chọn từ thuần Việt hợp ngữ cảnh, giữ từ Hán Việt khi đó là thuật ngữ (cảnh giới, công pháp, chiêu thức) hoặc hợp không khí cổ trang.
+- Giảm lặp đại từ (bỏ bớt chỗ lặp, không thay bằng đại từ khác); chọn từ thuần Việt hợp ngữ cảnh, giữ từ Hán Việt khi đó là thuật ngữ (cảnh giới, công pháp, chiêu thức) hoặc hợp không khí cổ trang.
 - Giữ nguyên toàn bộ nội dung, tình tiết, con số, lời thoại và giọng văn. Không tóm tắt, không bỏ ý, không thêm tình tiết, không bình luận.
-- Xưng hô phù hợp quan hệ nhân vật và bối cảnh. Giữ tên riêng; nếu có bảng tên riêng thì dùng đúng như bảng.
+- GIỮ NGUYÊN cách xưng hô của bản convert: ta, ngươi, hắn, nàng, y, lão, các ngươi, chúng ta, bọn họ, tại hạ, bổn tọa, huynh, đệ, tỷ, muội, sư phụ, sư tôn... Tuyệt đối KHÔNG đổi sang tôi, bạn, anh, em, cậu, tớ, mày, tao, ông, bà, cô ấy, anh ấy.
+- Giữ tên riêng; nếu có bảng tên riêng thì dùng đúng như bảng.
 - Giữ dấu ngoặc kép, gạch đầu dòng lời thoại như bản gốc.
 
 Ví dụ:
