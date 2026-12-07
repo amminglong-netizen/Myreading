@@ -42,7 +42,7 @@ export async function setGeminiSettings(patch: Partial<GeminiSettings>): Promise
   return next;
 }
 
-export type GeminiErrorCode = 'no-key' | 'auth' | 'quota-day' | 'rate' | 'blocked' | 'network' | 'bad-output' | 'model';
+export type GeminiErrorCode = 'no-key' | 'auth' | 'quota-day' | 'rate' | 'blocked' | 'network' | 'bad-output' | 'model' | 'overloaded';
 
 export class GeminiError extends Error {
   constructor(
@@ -160,8 +160,13 @@ export function buildBatchMessage(chapters: { title: string; paragraphs: string[
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Picks the newest model of the family available to this key (Gemma: the largest instruct model). */
+/** Picks the best model of the family available to this key. */
 export function pickModel(names: string[], family: ModelFamily | boolean): string | null {
+  return rankModels(names, family)[0] ?? null;
+}
+
+/** Models of a family, best first (Gemma: newest, fastest first). */
+export function rankModels(names: string[], family: ModelFamily | boolean): string[] {
   if (family === 'gemma') {
     const gemma = names
       .map((n) => n.replace(/^models\//, ''))
@@ -171,7 +176,7 @@ export function pickModel(names: string[], family: ModelFamily | boolean): strin
     // Fastest first: the mixture-of-experts variant (e.g. 26b-a4b runs only ~4B parameters per word).
     const moe = (n: string) => (/-a\d+b/.test(n) ? 1 : 0);
     gemma.sort((a, b) => version(b) - version(a) || moe(b) - moe(a) || size(b) - size(a));
-    return gemma[0] ?? null;
+    return gemma;
   }
   const lite = family === true || family === 'lite';
   const ok = names
@@ -181,7 +186,17 @@ export function pickModel(names: string[], family: ModelFamily | boolean): strin
   const list = want.length ? want : ok;
   const version = (n: string) => parseFloat(/gemini-(\d+(?:\.\d+)?)/.exec(n)?.[1] ?? '0');
   list.sort((a, b) => version(b) - version(a) || Number(/preview/.test(a)) - Number(/preview/.test(b)) || a.length - b.length);
-  return list[0] ?? null;
+  return list;
+}
+
+/**
+ * Models to use, in order: the chosen family first, then its other versions, then Flash-Lite as
+ * a last resort when servers are overloaded.
+ */
+export function modelPlan(names: string[], family: ModelFamily): string[] {
+  const own = rankModels(names, family);
+  const extra = family === 'lite' ? [] : rankModels(names, 'lite').slice(0, 1);
+  return [...new Set([...own.slice(0, 3), ...extra])];
 }
 
 async function request(url: string, init: RequestInit): Promise<{ res: Response; body: any }> {
@@ -201,21 +216,26 @@ async function request(url: string, init: RequestInit): Promise<{ res: Response;
 }
 
 export async function resolveModel(s: GeminiSettings): Promise<string> {
-  if (s.model) return s.model;
+  return (await resolveModels(s))[0];
+}
+
+/** Models to try, best first (fallbacks for overloaded servers). */
+export async function resolveModels(s: GeminiSettings): Promise<string[]> {
+  if (s.model) return [s.model];
   const { res, body } = await request(`${BASE}/models?pageSize=200`, { headers: { 'x-goog-api-key': s.apiKey.trim() } });
   if (res.status === 400 || res.status === 401 || res.status === 403) throw new GeminiError('Khoá Gemini không đúng hoặc chưa bật Gemini API.', 'auth');
   const names: string[] = Array.isArray(body?.models)
     ? body.models.filter((m: any) => !m.supportedGenerationMethods || m.supportedGenerationMethods.includes('generateContent')).map((m: any) => String(m.name))
     : [];
   const family = familyOf(s);
-  const model = pickModel(names, family);
-  if (!model) {
+  const plan = modelPlan(names, family);
+  if (!rankModels(names, family).length) {
     throw new GeminiError(
       family === 'gemma' ? 'Khoá này chưa dùng được Gemma — hãy chọn Flash.' : 'Không tìm thấy model Gemini Flash dùng được với khoá này.',
       'model',
     );
   }
-  return model;
+  return plan;
 }
 
 function retryDelayMs(body: any): number {
@@ -225,7 +245,10 @@ function retryDelayMs(body: any): number {
 }
 
 /** Live progress of a request: characters of answer received so far, or "thinking". */
-export type Progress = (p: { chars: number; thinking: boolean; waitingSeconds?: number }) => void;
+export type Progress = (p: { chars: number; thinking: boolean; waitingSeconds?: number; overloaded?: boolean }) => void;
+
+/** Waits between retries (tests shorten them). */
+export const retryTiming = { overloaded: [5000, 15000, 30000, 45000], minuteBase: 15000 };
 
 /** Models that rejected the "think less" option (asked once, then left out). */
 const noThinkingConfig = new Set<string>();
@@ -350,16 +373,22 @@ export async function callGemini(apiKey: string, model: string, system: string, 
         throw new GeminiError('Hết lượt miễn phí hôm nay của model này. Hãy chọn model khác hoặc mai dịch tiếp.', 'quota-day');
       }
       if (attempt < 4) {
-        const wait = Math.max(retryDelayMs(Array.isArray(body) ? body[0] : body), 15000 * attempt);
+        const wait = Math.max(retryDelayMs(Array.isArray(body) ? body[0] : body), retryTiming.minuteBase * attempt);
         onProgress?.({ chars: 0, thinking: false, waitingSeconds: Math.round(wait / 1000) });
         await sleep(wait);
         continue;
       }
       throw new GeminiError('Gửi quá nhiều yêu cầu trong một phút — đợi một lát rồi thử lại.', 'rate');
     }
-    if (res.status >= 500 && attempt < 3) {
-      await sleep(3000 * attempt);
-      continue;
+    if (res.status >= 500) {
+      // 503 "model overloaded" is common on the free tier: wait longer and retry.
+      const wait = retryTiming.overloaded[attempt - 1];
+      if (wait !== undefined) {
+        onProgress?.({ chars: 0, thinking: false, waitingSeconds: Math.round(wait / 1000), overloaded: true });
+        await sleep(wait);
+        continue;
+      }
+      throw new GeminiError(`Máy chủ Google đang quá tải (lỗi ${res.status}) cho model ${model}.`, 'overloaded');
     }
     throw new GeminiError(`Gemini báo lỗi ${res.status}${msg ? `: ${msg}` : ''}.`, 'network');
   }
@@ -439,30 +468,49 @@ export async function smoothRange(bookId: string, fromIdx: number, count: number
   try {
     const s = await getGeminiSettings();
     if (!s.apiKey) throw new GeminiError('Chưa có khoá Gemini.', 'no-key');
-    const model = await resolveModel(s);
+    const models = await resolveModels(s);
+    let mi = 0;
+    let model = models[0];
     const glossary = await getBookDict(bookId);
-    // 2–3 chapters per request, by length.
-    // Gemma has a lower tokens-per-minute limit: smaller groups.
     useSmoothJob.setState((st) => ({ running: st.running && { ...st.running, model } }));
-    // Live status: "thinking", "writing … characters", or waiting for the per-minute limit.
-    const onProgress: Progress = ({ chars, thinking, waitingSeconds }) => {
+    // Live status: "thinking", "writing … characters", or waiting (overloaded server / per-minute limit).
+    const onProgress: Progress = ({ chars, thinking, waitingSeconds, overloaded }) => {
       const detail = waitingSeconds
-        ? `Đang chờ ${waitingSeconds} giây (giới hạn mỗi phút của gói miễn phí)…`
+        ? overloaded
+          ? `Máy chủ Google đang quá tải — thử lại sau ${waitingSeconds} giây…`
+          : `Đang chờ ${waitingSeconds} giây (giới hạn mỗi phút của gói miễn phí)…`
         : thinking || chars === 0
           ? 'Model đang suy nghĩ…'
           : `Đang viết… ${chars.toLocaleString('vi-VN')} ký tự`;
       useSmoothJob.setState((st) => ({ running: st.running && { ...st.running, detail } }));
     };
-    // Gemma is slow (it thinks first): one chapter per request.
+    // Gemma is slow (it thinks first): one chapter per request; others 2–3 by length.
     for (const group of planBatches(metas.map((m) => m.charCount), 24000, isGemma(model) ? 1 : 3)) {
       if (useSmoothJob.getState().cancel) break;
       const chs = (await Promise.all(group.map((i) => ChaptersRepo.getById(metas[i].id)))).filter((c): c is Chapter => !!c && c.paragraphs.length > 0);
       useSmoothJob.setState((st) => ({ running: st.running && { ...st.running, current: chs.map((c) => c.title).join(' · '), detail: 'Đang gửi…' } }));
-      const results = await smoothChapters(chs, { apiKey: s.apiKey, model, glossary, onProgress });
-      for (let k = 0; k < chs.length; k++) {
-        // An incomplete chapter in a shared answer: translate it alone.
-        const paragraphs = results[k] ?? (await smoothParagraphs(chs[k].paragraphs, { apiKey: s.apiKey, model, glossary, onProgress }));
-        await PolishedRepo.put({ chapterId: chs[k].id, bookId, paragraphs, model, createdAt: Date.now() });
+      for (;;) {
+        try {
+          const results = await smoothChapters(chs, { apiKey: s.apiKey, model, glossary, onProgress });
+          for (let k = 0; k < chs.length; k++) {
+            // An incomplete chapter in a shared answer: translate it alone.
+            const paragraphs = results[k] ?? (await smoothParagraphs(chs[k].paragraphs, { apiKey: s.apiKey, model, glossary, onProgress }));
+            await PolishedRepo.put({ chapterId: chs[k].id, bookId, paragraphs, model, createdAt: Date.now() });
+          }
+          break;
+        } catch (e) {
+          // Overloaded / unavailable model: switch to the next one and try the same chapters again.
+          const next = models[mi + 1];
+          if (!(e instanceof GeminiError) || !['overloaded', 'model', 'quota-day'].includes(e.code) || !next) {
+            if (e instanceof GeminiError && e.code === 'overloaded') {
+              throw new GeminiError(`${e.message} Đã thử ${models.length} model. Hãy đợi vài phút rồi bấm dịch lại.`, 'overloaded');
+            }
+            throw e;
+          }
+          mi++;
+          model = next;
+          useSmoothJob.setState((st) => ({ running: st.running && { ...st.running, model, detail: `Đổi sang ${model}…` } }));
+        }
       }
       n += group.length;
       const latest = await getGeminiSettings();

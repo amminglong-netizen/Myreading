@@ -1,4 +1,4 @@
-import { GeminiError, buildUserMessage, parseNumbered, pickModel, planBatches, smoothChapters, smoothParagraphs } from '../src/services/gemini';
+import { GeminiError, buildUserMessage, modelPlan, parseNumbered, pickModel, planBatches, smoothChapters, smoothParagraphs } from '../src/services/gemini';
 
 jest.mock('expo-sqlite', () => ({}));
 
@@ -20,6 +20,8 @@ describe('Gemini dịch mượt', () => {
     expect(pickModel(gemma, 'gemma')).toBe('gemma-4-26b-a4b-it'); // fastest of the newest
     expect(pickModel(['models/gemma-3-4b-it', 'models/gemma-3-27b-it', 'models/gemma-3-12b-it'], 'gemma')).toBe('gemma-3-27b-it');
     expect(pickModel(['models/gemini-3.8-flash'], 'gemma')).toBeNull();
+    // Fallbacks for overloaded servers: other Gemma versions, then Flash-Lite.
+    expect(modelPlan([...gemma, 'models/gemini-3.8-flash-lite'], 'gemma')).toEqual(['gemma-4-26b-a4b-it', 'gemma-4-31b-it', 'gemma-3-27b-it', 'gemini-3.8-flash-lite']);
   });
   it('numbers paragraphs and reads the answer back line by line', () => {
     expect(buildUserMessage([{ n: 1, text: 'a' }, { n: 2, text: 'b' }], 'Lâm Phàm = Lâm Phạm')).toContain('Lâm Phàm = Lâm Phạm\n\nDịch mượt các đoạn sau:\n\n[1] a\n[2] b');
