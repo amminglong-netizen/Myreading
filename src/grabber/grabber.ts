@@ -1,12 +1,15 @@
 /**
  * "Lấy truyện" — runs inside Safari on the novel website (started from a bookmarklet).
- * Because it runs on the site itself, it can fetch the following chapters directly
- * (same origin, the user's own browser) — no proxy needed. It extracts the text and
- * saves a .novel.json package that the Novel Reader app imports.
+ * Because it runs on the site itself, it can fetch chapters directly (same origin, the user's
+ * own browser) — no proxy needed. Every chapter, the open one included, is read from the page
+ * source (never the live page, which anti-copy scripts may scramble), 3 at a time, with a
+ * reader-mode extractor that keeps only the story text. Saves a .novel.json package that the
+ * Novel Reader app imports.
  *
  * Built by scripts/build-runtimes.mjs into public/grabber.js (served next to the web app).
  */
-import { chapterUrl, extractChapter, parseChapterUrl, titleFromSlug, type ExtractedChapter } from './extractV1';
+import { chapterUrl, parseChapterUrl, titleFromSlug, type ExtractedChapter } from '../core/web/extract';
+import { extractFromHtml, substantial } from './domExtract';
 import { buildPackage, packageFileName, type PackageChapter } from '../core/web/package';
 
 const ID = 'novel-reader-grabber';
@@ -59,18 +62,15 @@ function numberInput(value: number): HTMLInputElement {
   return i;
 }
 
-/** Real chapter text, not just a breadcrumb or a "loading…" placeholder. */
-const substantial = (c: ExtractedChapter) => c.paragraphs.length >= 3 || c.paragraphs.join('').length >= 300;
-
 /**
- * Some sites fill the chapter text with JavaScript, so the raw HTML has no story text.
- * Fallback: open the chapter in a hidden same-origin iframe and read the rendered page.
+ * Story filled in by JavaScript (nothing in the page source): open the chapter in a hidden
+ * same-origin frame and read it once its text has appeared.
  */
-function renderedChapter(url: string, timeoutMs = 15000): Promise<ExtractedChapter | null> {
+function renderedChapter(url: string, n: number, slug: string | null): Promise<ExtractedChapter | null> {
   return new Promise((resolve) => {
-    const frame = document.createElement('iframe');
-    Object.assign(frame.style, { position: 'fixed', width: '1px', height: '1px', left: '-10px', top: '-10px', opacity: '0', pointerEvents: 'none' });
+    const frame = el('iframe', { position: 'fixed', width: '400px', height: '700px', left: '-10000px', top: '0', opacity: '0', pointerEvents: 'none' });
     const started = Date.now();
+    let loadedAt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (c: ExtractedChapter | null) => {
       clearTimeout(timer);
@@ -80,17 +80,18 @@ function renderedChapter(url: string, timeoutMs = 15000): Promise<ExtractedChapt
     const poll = () => {
       try {
         const doc = frame.contentDocument;
-        if (doc?.body) {
-          const c = extractChapter(doc.documentElement.outerHTML);
+        if (doc?.body && loadedAt) {
+          const c = extractFromHtml(doc.documentElement.outerHTML, url, n, slug);
           if (substantial(c)) return finish(c);
         }
       } catch {
-        return finish(null); // cross-origin redirect
+        return finish(null);
       }
-      if (Date.now() - started > timeoutMs) return finish(null);
-      timer = setTimeout(poll, 500);
+      if (Date.now() - started > 15000 || (loadedAt && Date.now() - loadedAt > 5000)) return finish(null);
+      timer = setTimeout(poll, 400);
     };
     frame.onload = () => {
+      loadedAt = Date.now();
       clearTimeout(timer);
       timer = setTimeout(poll, 300);
     };
@@ -100,25 +101,34 @@ function renderedChapter(url: string, timeoutMs = 15000): Promise<ExtractedChapt
   });
 }
 
-async function fetchChapter(template: string, n: number): Promise<ExtractedChapter | 'not-found'> {
-  const url = chapterUrl(template, n);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+type Fetched = ExtractedChapter | 'not-found' | { failed: string };
+
+/** One chapter from its page source (retries; JS-rendered pages through a hidden frame). */
+async function fetchChapter(url: string, n: number, slug: string | null): Promise<Fetched> {
+  let note = '';
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const res = await fetch(url, { credentials: 'include' });
-      if (res.status === 404) return 'not-found';
+      if (res.status === 404 || res.status === 410) return 'not-found';
       if (res.ok) {
-        const c = extractChapter(await res.text());
+        const c = extractFromHtml(await res.text(), url, n, slug);
         if (substantial(c)) return c;
-        const rendered = await renderedChapter(url);
-        if (rendered) return rendered;
-        if (c.paragraphs.length) return c;
+        if (attempt === 0) {
+          const r = await renderedChapter(url, n, slug);
+          if (r) return r;
+        }
+        note = 'trang không có nội dung chương (có thể chương bị khoá, cần đăng nhập, hoặc trang chặn tải nhanh)';
+      } else {
+        note = `trang báo lỗi ${res.status}`;
       }
     } catch {
-      // retry
+      note = 'lỗi mạng';
     }
-    await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+    await sleep(1500 * (attempt + 1));
   }
-  throw new Error(`Không tải được chương ${n}.`);
+  return { failed: note };
 }
 
 function run() {
@@ -128,7 +138,8 @@ function run() {
     alert('Novel Reader: hãy mở một trang CHƯƠNG truyện (link dạng …/chuong-123) rồi bấm lại dấu trang “Lấy truyện”.');
     return;
   }
-  const here = extractChapter(document.documentElement.outerHTML, { slug: parsed.slug });
+  // The open page only fills in the defaults; chapters themselves come from the page source.
+  const here = extractFromHtml(document.documentElement.outerHTML, location.href, parsed.number, parsed.slug);
   const novelTitle = here.novelTitle ?? titleFromSlug(parsed.slug);
 
   const overlay = el('div', {
@@ -201,38 +212,52 @@ function run() {
     const got: PackageChapter[] = [];
     let ended = '';
     const total = b - a + 1;
-    try {
+    let next: { n: number; url: string } | null = null;
+    const accept = (n: number, r: Fetched): boolean => {
+      if (r === 'not-found') {
+        ended = `Hết chương ở ${n - 1}.`;
+        return false;
+      }
+      if ('failed' in r) {
+        ended = `Chương ${n}: ${r.failed}. Đã dừng — lần sau bắt đầu lại từ chương ${n}.`;
+        return false;
+      }
+      if (n >= a) {
+        got.push({ n, title: r.title ?? `Chương ${n}`, paragraphs: r.paragraphs });
+        next = r.nextUrl ? { n: parseChapterUrl(r.nextUrl)?.number ?? n + 1, url: r.nextUrl } : null;
+      }
+      return true;
+    };
+    const show = () => {
+      bar.style.width = `${Math.round((got.length / total) * 100)}%`;
+      status.textContent = `Đã lấy ${got.length}/${total} chương · ${got[got.length - 1]?.title ?? ''}`;
+    };
+    if (!parsed.titled) {
+      // Links like …/chuong-123: 3 chapters at a time.
       for (let n = a; n <= b && !stop && !ended; n += 3) {
         const nums = [n, n + 1, n + 2].filter((k) => k <= b);
-        const results = await Promise.all(
-          nums.map((k) =>
-            // The open chapter is also taken from the page source: scripts on the open page may
-            // have moved or hidden parts of it (e.g. the first paragraph). The open page is only a fallback.
-            k === parsed.number
-              ? fetchChapter(parsed.template, k).then(
-                  (r) => (r !== 'not-found' && substantial(r) ? r : substantial(here) ? here : r),
-                  (e) => {
-                    if (substantial(here)) return here;
-                    throw e;
-                  },
-                )
-              : fetchChapter(parsed.template, k),
-          ),
-        );
-        for (let i = 0; i < results.length; i++) {
-          const r = results[i];
-          if (r === 'not-found') {
-            ended = `Hết chương ở ${nums[i] - 1}.`;
-            break;
-          }
-          got.push({ n: nums[i], title: r.title ?? `Chương ${nums[i]}`, paragraphs: r.paragraphs });
-        }
-        bar.style.width = `${Math.round((got.length / total) * 100)}%`;
-        status.textContent = `Đã lấy ${got.length}/${total} chương · ${got[got.length - 1]?.title ?? ''}`;
-        await new Promise((r) => setTimeout(r, 200));
+        const results = await Promise.all(nums.map((k) => fetchChapter(k === parsed.number ? location.href : chapterUrl(parsed.template, k), k, parsed.slug)));
+        for (let i = 0; i < results.length; i++) if (!accept(nums[i], results[i])) break;
+        show();
       }
-    } catch (e) {
-      ended = `${e instanceof Error ? e.message : e} Đã dừng.`;
+    } else if (a < parsed.number) {
+      ended = `Link chương của trang này có kèm tên chương, nên phải bắt đầu từ chương đang mở. Hãy mở chương ${a} rồi bấm lại.`;
+    } else {
+      // Links like …/chuong-2-ten-chuong: follow each page's "next chapter" link.
+      let n = parsed.number;
+      let url = location.href;
+      while (!stop && n <= b) {
+        const r = await fetchChapter(url, n, parsed.slug);
+        if (!accept(n, r)) break;
+        show();
+        const link = (r as ExtractedChapter).nextUrl;
+        if (!link) {
+          if (n < b) ended = `Không thấy link chương sau ở chương ${n} — có thể đã hết truyện.`;
+          break;
+        }
+        n = parseChapterUrl(link)?.number ?? n + 1;
+        url = link;
+      }
     }
     start.style.display = 'none';
     if (!got.length) {
@@ -246,6 +271,7 @@ function run() {
       source: parsed.template,
       host: location.hostname,
       chapters: got,
+      next,
     });
     const name = packageFileName(pkg, parsed.slug);
     const blob = new Blob([JSON.stringify(pkg)], { type: 'application/json' });

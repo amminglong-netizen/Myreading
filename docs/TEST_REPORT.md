@@ -18,11 +18,12 @@ Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrom
 | Dịch mượt Gemini, API giả lập (`tests/gemini.test.ts`) | `npm test` | ✅ 7/7 |
 | Runtime đọc truyện trong Chrome (`tests/browser/reader.browser.mjs`) | `npm run test:browser` | ✅ 17/17 |
 | Bản web end-to-end trong Chrome giả lập iPhone (`tests/browser/web-app.e2e.mjs`) | `node tests/browser/web-app.e2e.mjs` | ✅ 18/18 |
-| Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 7/7 |
+| Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 9/9 |
+| Bộ lọc kiểu “chế độ đọc” của Lấy truyện trên 10 bố cục trang (`tests/browser/grabber-extract.browser.mjs`) | `node tests/browser/grabber-extract.browser.mjs` | ✅ 10/10 |
 | Đóng gói Metro → Hermes bytecode iOS + Android | `npx expo export -p ios -p android` | ✅ iOS 9,4 MB · Android 9,6 MB |
 | expo-doctor | `npx expo-doctor` | 18/20 (2 mục cần mạng tới exp.host, không phải lỗi dự án) |
 
-**Tổng: 174 test tự động (132 Jest + 17 runtime đọc + 18 end-to-end bản web + 7 end-to-end dấu trang Lấy truyện), tất cả đạt.**
+**Tổng: 186 test tự động (132 Jest + 17 runtime đọc + 18 end-to-end bản web + 9 end-to-end Lấy truyện + 10 bố cục trang), tất cả đạt.**
 
 Bản web được kiểm tra đúng như GitHub Pages phục vụ (đường dẫn `/Myreading/`, trang 404 dự phòng): mở trang gốc → thư viện trống,
 nhập PDF qua hộp chọn tệp, xử lý, mở sách, chạm cạnh lật trang, mục lục, chuyển cuộn dọc, tải lại trang vẫn đúng vị trí,
@@ -73,6 +74,9 @@ Lỗi do chính bản này gây ra (phản hồi dùng thật: “đảo tùm lu
 
 Đợt 13 (07/12): theo yêu cầu, khôi phục nguyên cách lấy truyện của bản đầu tiên (commit 3ac453c): `src/grabber/grabber.ts` và bộ trích chương gốc `src/grabber/extractV1.ts`, cùng bộ test e2e gốc (6 test; đoạn mẫu dài hơn vì app chỉ nhận chương ≥ 400 ký tự). Phía app giữ nguyên: khi nhập gói vẫn lọc rác, bỏ chương rỗng, sửa chương lỗi/đảo đoạn.
 Mất đoạn đầu của chương đang mở (metruyenchu.co): bản đầu lấy chương đang mở từ trang hiển thị, nơi script của trang đã dời đoạn đầu. Sửa riêng chỗ này: chương đang mở cũng tải từ mã nguồn (trang hiển thị chỉ là dự phòng); nhập lại gói sẽ bổ sung đoạn bị thiếu. Test e2e (hỏng ở bản trước, đạt ở bản sửa) + test tích hợp.
+
+Đợt 14 (07/12): viết lại Lấy truyện theo yêu cầu (“lấy text nhanh, không quảng cáo, nội dung thừa”). Mọi chương (kể cả chương đang mở) tải từ mã nguồn trang, 3 chương/lượt; bộ lọc kiểu chế độ đọc dùng DOMParser của trình duyệt: bỏ quảng cáo, bình luận, menu, đường dẫn, truyện liên quan, thanh công cụ, chữ ẩn, dòng ghi tên web; chọn khối nhiều chữ truyện, ít link nhất (gộp khi chữ bị quảng cáo chia đôi, không gộp sidebar); giữ ngắt đoạn khi bỏ quảng cáo chen giữa; tên chương theo số trong link; trang có tên chương trong link → đi theo nút Chương sau; trang hiện chữ bằng JS → đọc khung ẩn; chương khoá → dừng và báo.
+Test e2e trên trang giả lập “bẩn” (quảng cáo xen giữa, bình luận, menu, liên quan, dòng tên web, script xáo đoạn trang đang mở, chữ cách bằng <br>, chương hiện bằng JS), 38 chương tải trong vài giây, chương khoá, link có tên chương; 10 bố cục trang phổ biến.
 
 Đợt 3 (01/12): nhập từ link (8 test trích nội dung + 5 test tích hợp với website giả lập: proxy lỗi → proxy khác, dừng ở chương cuối, tải thêm, proxy riêng, huỷ bản biên tập khi sửa chương), biên tập AI (7 test: header gọi API từ trình duyệt, giữ thứ tự đoạn, lỗi khoá/hết tiền, tự thử lại khi quá tải), và 2 test end-to-end trên bản web (nhập link → đọc; nhập khoá → biên tập → bật/tắt bản gốc).
 

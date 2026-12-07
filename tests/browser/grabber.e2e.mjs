@@ -3,8 +3,10 @@
  * End-to-end test of the Safari "Lấy truyện" bookmarklet:
  *   app (web build, served like GitHub Pages) + a fake novel site on another origin.
  *   1. copy the bookmarklet from the app's import screen,
- *   2. run it on a chapter page of the fake site, download chapters (some pages render
- *      their text with JavaScript, the last chapter is followed by a 404),
+ *   2. run it on a chapter page of a deliberately messy fake site (ads between paragraphs,
+ *      comments, menus, related links, watermark lines, an anti-copy script that scrambles
+ *      the open page, <br>-separated text, a JS-rendered chapter, 404 after the last one),
+ *      and check that only the story text comes out, in order, with the right titles,
  *   3. import the .novel.json into the app and read it,
  *   4. grab again from a later chapter and import → chapters are appended, not duplicated.
  *
@@ -43,28 +45,60 @@ const paras = (n) => [
   'Ba người đứng thêm một lúc rồi cùng nhau đi về phía quán ăn nhỏ ở đầu con hẻm quen thuộc.',
 ];
 let requests = 0;
-// Like metruyenchu.co: a script on the open page moves the first paragraph out of the content.
-let moveFirst = false;
+let wideRange = false;
+const NOVEL = 'Thần Bí Khôi Phục';
+const titleOf = (n) => `Chương ${n}: Ma Vật ${n}`;
+const story = (n) => {
+  const ps = paras(n);
+  // Ads and watermarks in the middle of the text, like real sites.
+  const html = ps.map((p) => `<p>${p}</p>`);
+  html.splice(2, 0, '<div class="ads ads-inline"><ins class="adsbygoogle">Quảng cáo</ins><a href="/vip">Mua VIP giảm 50%</a></div>');
+  html.splice(4, 0, '<p>Đọc truyện nhanh nhất tại metruyenchu.co</p>');
+  // Odd chapters use <br> between paragraphs instead of <p>.
+  return n % 2 ? ps.slice(0, 3).join('<br><br>') + '<div class="quang-cao">Tải app để đọc không quảng cáo</div>' + ps.slice(3).join('<br>') : html.join('');
+};
+function chapterPage(n) {
+  const title = titleOf(n);
+  const content =
+    n === 7 // rendered client-side: nothing in the page source
+      ? `<div id="chapter-c"></div><script>setTimeout(function(){document.getElementById('chapter-c').innerHTML=${JSON.stringify(story(n))}},300)</script>`
+      : `<div id="chapter-c" class="chapter-c">${story(n)}</div>`;
+  // Anti-copy: scrambles the paragraphs of the open page (the page source stays in order).
+  const scramble = `<script>(function(){var c=document.getElementById('chapter-c');if(!c)return;var ps=[].slice.call(c.querySelectorAll('p'));ps.reverse().forEach(function(p){c.appendChild(p)});})()</script>`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title} - ${NOVEL} - Mê Truyện Chữ</title></head><body>
+    <header class="site-header"><a href="/">MTC</a><form><input placeholder="Tìm truyện"></form></header>
+    <nav class="breadcrumb"><a href="/">Trang chủ</a> › <a href="/the-loai/do-thi">Đô Thị</a> › <a href="/truyen/than-bi-khoi-phuc">${NOVEL}</a> › Chương ${n}</nav>
+    <div class="reading-toolbar"><span>Màu nền</span> <span>Font chữ</span> <span>Cỡ chữ</span></div>
+    <h2 class="truyen-title">${NOVEL}</h2><h1 class="chapter-title">${title}</h1>
+    <div class="chapter-nav"><a href="/truyen/than-bi-khoi-phuc/chuong-${n - 1}">Chương trước</a> <a href="/truyen/than-bi-khoi-phuc/chuong-${n + 1}">Chương sau</a></div>
+    ${content}
+    <div class="chapter-nav"><a href="/truyen/than-bi-khoi-phuc/chuong-${n - 1}">‹ Chương trước</a> <a href="/truyen/than-bi-khoi-phuc/chuong-${n + 1}">Chương sau ›</a></div>
+    <section id="comments"><h3>Bình luận</h3><div class="comment"><p>Truyện hay quá, tác giả viết chương này rất cuốn, mong ra chương mới sớm nha mọi người!</p></div></section>
+    <div class="related"><h3>Truyện liên quan</h3><ul><li><a href="/truyen/a">Đấu Phá Thương Khung - Thiên Tằm Thổ Đậu</a></li><li><a href="/truyen/b">Vũ Động Càn Khôn - Thiên Tằm Thổ Đậu</a></li><li><a href="/truyen/c">Già Thiên - Thần Đông</a></li></ul></div>
+    <footer class="site-footer"><p>© 2026 Mê Truyện Chữ. Mọi nội dung do người dùng đăng tải, liên hệ để gỡ bỏ.</p></footer>
+    ${scramble}</body></html>`;
+}
+// Sites whose chapter links carry the chapter's own title (apptruyenchu.app): a wrong link → HTTP 500.
+const TITLED = ['', 'ky-nang-tranh-hung', 'ngoai-mon-vien', 'thien-kieu-canh-tranh', 'ket-thuc-quyen-mot'];
+let locked = 0; // a chapter whose page has no story text (VIP / login)
 const site = createServer((req, res) => {
   requests++;
+  const t = /^\/truyen\/titled-demo\/chuong-(\d+)-([a-z-]+)$/.exec(req.url.split('?')[0]);
+  if (t) {
+    const n = parseInt(t[1], 10);
+    if (TITLED[n] !== t[2]) return res.writeHead(500, { 'content-type': 'text/html' }).end('<h1>Server Error</h1>');
+    const next = n + 1 < TITLED.length ? `<a class="next" href="/truyen/titled-demo/chuong-${n + 1}-${TITLED[n + 1]}">Chương sau</a>` : '';
+    return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(
+      `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Chương ${n}: Tên riêng ${n} - Truyện Có Tên</title></head><body><h1>Chương ${n}: Tên riêng ${n}</h1>
+      <div id="chapter-content">${paras(n).map((p) => `<p>${p}</p>`).join('')}</div><div class="nav">${next}</div></body></html>`,
+    );
+  }
   const m = /^\/truyen\/than-bi-khoi-phuc\/chuong-(\d+)$/.exec(req.url.split('?')[0]);
   const n = m ? parseInt(m[1], 10) : 0;
-  if (!m || n < 1 || n > LAST) return res.writeHead(404, { 'content-type': 'text/html' }).end('<h1>404</h1>');
-  const head = `<title>Chương ${n}: Ma Vật ${n} - Thần Bí Khôi Phục - Mê Truyện Chữ</title>`;
-  const nav = '<nav><a href="/">Trang chủ</a> » <a href="/truyen/than-bi-khoi-phuc">Thần Bí Khôi Phục</a></nav>';
-  // Even chapters ≥ 6 are rendered client-side (the raw HTML has no story text).
-  const body =
-    n >= 6
-      ? `<div id="chapter-content"></div><script>setTimeout(function(){document.getElementById('chapter-content').innerHTML=${JSON.stringify(
-          paras(n).map((p) => `<p>${p}</p>`).join(''),
-        )}},300)</script>`
-      : `<div id="chapter-content">${paras(n).map((p) => `<p>${p}</p>`).join('')}</div>`;
-  const mover = moveFirst
-    ? `<script>(function(){var c=document.getElementById('chapter-content');var p=c&&c.querySelector('p');if(p){var box=document.createElement('div');box.className='drop-cap-box';box.appendChild(p);document.body.insertBefore(box,document.body.firstChild);}})()</script>`
-    : '';
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(
-    `<!DOCTYPE html><html><head><meta charset="utf-8">${head}</head><body>${nav}<h1>Chương ${n}: Ma Vật ${n}</h1>${body}${mover}</body></html>`,
-  );
+  const last = wideRange ? 40 : LAST;
+  if (!m || n < 1 || n > last) return res.writeHead(404, { 'content-type': 'text/html' }).end('<h1>404</h1>');
+  if (n === locked) return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<html><head><title>${titleOf(n)}</title></head><body><h1>${titleOf(n)}</h1><p>Chương VIP — hãy đăng nhập để đọc.</p></body></html>`);
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(chapterPage(n));
 });
 await Promise.all([new Promise((r) => app.listen(0, r)), new Promise((r) => site.listen(0, r))]);
 const appOrigin = `http://localhost:${app.address().port}`;
@@ -76,7 +110,7 @@ async function test(name, fn) {
     await fn();
     results.push(['PASS', name]);
   } catch (e) {
-    results.push(['FAIL', name, e.message.split('\n')[0]]);
+    results.push(['FAIL', name, e.message.split('\n').slice(0, 4).join(' | ')]);
   }
 }
 
@@ -137,41 +171,64 @@ async function grab(fromPage, from, to) {
 }
 
 let first;
-await test('bookmarklet on a chapter page downloads chapters (incl. JS-rendered) and stops at the end', async () => {
+await test('messy site: only the story text, in order, right titles — incl. the open (scrambled) chapter, <br> text, JS-rendered chapter; stops at the end', async () => {
   first = await grab(3, 3, 52);
   assert.equal(first.name, 'than-bi-khoi-phuc-c3-8.novel.json');
   assert.match(first.status, /Xong 6 chương · Hết chương ở 8\./);
   const pkg = JSON.parse(readFileSync(first.path, 'utf8'));
-  assert.equal(pkg.type, 'novel-reader-web');
-  assert.equal(pkg.title, 'Thần Bí Khôi Phục');
-  assert.equal(pkg.source, `${siteOrigin}/truyen/than-bi-khoi-phuc/chuong-{n}`);
+  assert.equal(pkg.title, NOVEL);
   assert.deepEqual(pkg.chapters.map((c) => c.n), [3, 4, 5, 6, 7, 8]);
-  assert.deepEqual(pkg.chapters[4].paragraphs, paras(7), 'JS-rendered chapter read via hidden page');
-  assert.equal(pkg.chapters[0].title, 'Chương 3: Ma Vật 3');
+  for (const c of pkg.chapters) {
+    assert.equal(c.title, titleOf(c.n), `chapter ${c.n} title`);
+    assert.deepEqual(c.paragraphs, paras(c.n), `chapter ${c.n}: exactly the story paragraphs, in order`);
+  }
 });
 
-await test('the open chapter keeps its first paragraph even if a page script moved it (read from the page source)', async () => {
-  moveFirst = true;
+await test('fast: 38 chapters in a few seconds', async () => {
+  wideRange = true;
   try {
-    await page.goto(`${siteOrigin}/truyen/than-bi-khoi-phuc/chuong-2`);
-    await page.waitForTimeout(300);
-    await runBookmarklet(shortCode);
-    const overlay = page.locator('#novel-reader-grabber');
-    const inputs = overlay.locator('input[type=number]');
-    await inputs.nth(0).fill('2');
-    await inputs.nth(1).fill('3');
-    await overlay.getByRole('button', { name: 'Bắt đầu tải' }).click();
-    await overlay.getByText(/^Xong \d+ chương/).waitFor({ timeout: 60000 });
-    const dl = page.waitForEvent('download');
-    await overlay.getByRole('button', { name: 'Tải tệp xuống' }).click();
-    const d = await dl;
-    const path = join(dir, 'first-para.json');
-    await d.saveAs(path);
-    const pkg = JSON.parse(readFileSync(path, 'utf8'));
-    for (const c of pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n), `chapter ${c.n} complete from its first paragraph`);
+    const t = Date.now();
+    const r = await grab(3, 3, 40);
+    const secs = (Date.now() - t) / 1000;
+    const pkg = JSON.parse(readFileSync(r.path, 'utf8'));
+    assert.equal(pkg.chapters.length, 38);
+    assert.deepEqual(pkg.chapters.filter((c) => c.paragraphs.length !== 6).map((c) => [c.n, c.paragraphs.length]), []);
+    assert.ok(secs < 25, `took ${secs.toFixed(1)} s`);
   } finally {
-    moveFirst = false;
+    wideRange = false;
   }
+});
+
+await test('a locked chapter stops the download there with a clear message (no junk saved)', async () => {
+  locked = 5;
+  try {
+    const r = await grab(3, 3, 8);
+    assert.match(r.status, /Xong 2 chương · Chương 5: trang không có nội dung chương/);
+    const pkg = JSON.parse(readFileSync(r.path, 'utf8'));
+    assert.deepEqual(pkg.chapters.map((c) => c.n), [3, 4]);
+  } finally {
+    locked = 0;
+  }
+});
+
+await test('links with the chapter title: follows "Chương sau" (no guessed links → no HTTP 500)', async () => {
+  await page.goto(`${siteOrigin}/truyen/titled-demo/chuong-1-ky-nang-tranh-hung`);
+  await runBookmarklet(shortCode);
+  const overlay = page.locator('#novel-reader-grabber');
+  const inputs = overlay.locator('input[type=number]');
+  await inputs.nth(0).fill('1');
+  await inputs.nth(1).fill('50');
+  await overlay.getByRole('button', { name: 'Bắt đầu tải' }).click();
+  await overlay.getByText(/^Xong \d+ chương/).waitFor({ timeout: 60000 });
+  assert.match(await overlay.getByText(/^Xong \d+ chương/).innerText(), /Xong 4 chương · Không thấy link chương sau ở chương 4/);
+  const dl = page.waitForEvent('download');
+  await overlay.getByRole('button', { name: 'Tải tệp xuống' }).click();
+  const d = await dl;
+  const path = join(dir, 'titled.json');
+  await d.saveAs(path);
+  const pkg = JSON.parse(readFileSync(path, 'utf8'));
+  assert.deepEqual(pkg.chapters.map((c) => [c.n, c.title]), [1, 2, 3, 4].map((n) => [n, `Chương ${n}: Tên riêng ${n}`]));
+  for (const c of pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n));
 });
 
 await test('the full (self-contained) bookmarklet also opens the grabber', async () => {
@@ -208,6 +265,7 @@ await test('the package imports into the app as a book and opens in the reader',
   await frame().locator('h1.ch-title', { hasText: 'Chương 3: Ma Vật 3' }).waitFor({ timeout: 15000 });
   const text = await frame().locator('#flow').innerText();
   assert.ok(text.includes('Phương Bình cùng Diêu Tuấn tụ hợp lần thứ 3.'));
+  assert.ok(!/Quảng cáo|metruyenchu\.co|Bình luận/.test(text), 'no ads / watermark / comments in the book');
 });
 
 await test('a later package of the same novel appends only the new chapters', async () => {
@@ -218,9 +276,7 @@ await test('a later package of the same novel appends only the new chapters', as
     const m = /chuong-(\d+)$/.exec(req.url.split('?')[0]);
     const n = m ? parseInt(m[1], 10) : 0;
     if (!m || n < 1 || n > 10) return res.writeHead(404).end('404');
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(
-      `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Chương ${n}: Ma Vật ${n} - Thần Bí Khôi Phục</title></head><body><nav><a href="/truyen/than-bi-khoi-phuc">Thần Bí Khôi Phục</a></nav><h1>Chương ${n}: Ma Vật ${n}</h1><div id="chapter-content">${paras(n).map((p) => `<p>${p}</p>`).join('')}</div></body></html>`,
-    );
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(chapterPage(n));
   });
   assert.ok(prev === 8);
   const second = await grab(7, 7, 20);

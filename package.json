@@ -55,7 +55,7 @@
     "test": "jest",
     "typecheck": "tsc --noEmit",
     "test:browser": "node tests/browser/reader.browser.mjs",
-    "test:grabber": "node tests/browser/grabber.e2e.mjs",
+    "test:grabber": "node tests/browser/grabber.e2e.mjs && node tests/browser/grabber-extract.browser.mjs",
     "test:all": "jest && node tests/browser/reader.browser.mjs",
     "fixtures": "python3 tests/fixtures/make_pdfs.py",
     "build:ios": "npx eas-cli@latest build -p ios --profile production",

@@ -388,6 +388,14 @@ export function extractChapter(rawHtml: string, opts: { slug?: string | null; ex
 }
 
 /** Title-cases a URL slug as a last-resort book name ("ta-khong-lam-nguoi" → "Ta Khong Lam Nguoi"). */
+/** Chapter title (matching the expected number), novel title and author of a page. */
+export function titlesOf(rawHtml: string, expected: number | null, slug: string | null): { title: string | null; novelTitle: string | null; author: string | null } {
+  const html = stripNoise(rawHtml);
+  const title = chooseTitle(html, expected);
+  const author = metaContent(html, 'book:author') ?? metaContent(html, 'author');
+  return { title, novelTitle: guessNovelTitle(html, title, slug), author: author && author.length < 100 ? author : null };
+}
+
 export function titleFromSlug(slug: string | null): string {
   if (!slug) return 'Truyện từ web';
   return slug
