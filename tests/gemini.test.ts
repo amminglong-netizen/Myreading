@@ -16,6 +16,10 @@ describe('Gemini dịch mượt', () => {
     expect(pickModel(names.filter((n) => !/preview/.test(n)), false)).toBe('gemini-3.8-flash');
     expect(pickModel(names, true)).toBe('gemini-3.8-flash-lite');
     expect(pickModel(['models/gemini-4-argon'], false)).toBeNull();
+    const gemma = ['models/gemma-3-27b-it', 'models/gemma-4-26b-a4b-it', 'models/gemma-4-31b-it', 'models/gemma-3n-e4b-it', 'models/gemini-3.8-flash', 'models/embeddinggemma-300m'];
+    expect(pickModel(gemma, 'gemma')).toBe('gemma-4-31b-it');
+    expect(pickModel(['models/gemma-3-4b-it', 'models/gemma-3-27b-it', 'models/gemma-3-12b-it'], 'gemma')).toBe('gemma-3-27b-it');
+    expect(pickModel(['models/gemini-3.8-flash'], 'gemma')).toBeNull();
   });
   it('numbers paragraphs and reads the answer back line by line', () => {
     expect(buildUserMessage([{ n: 1, text: 'a' }, { n: 2, text: 'b' }], 'Lâm Phàm = Lâm Phạm')).toContain('Lâm Phàm = Lâm Phạm\n\nDịch mượt các đoạn sau:\n\n[1] a\n[2] b');
@@ -41,6 +45,16 @@ describe('Gemini dịch mượt', () => {
     // Keeps the convert's forms of address (ta/ngươi…), never tôi/bạn.
     expect(body.systemInstruction.parts[0].text).toMatch(/GIỮ NGUYÊN cách xưng hô của bản convert: ta, ngươi, hắn, nàng/);
     expect(body.systemInstruction.parts[0].text).toMatch(/KHÔNG đổi sang tôi, bạn/);
+  });
+  it('Gemma: the instructions go into the message (no separate system instruction)', async () => {
+    let body: any = null;
+    (global as any).fetch = jest.fn(async (_url: string, init: any) => {
+      body = JSON.parse(init.body);
+      return ok('[1] Thanh kiếm của hắn rơi xuống đất.');
+    });
+    await smoothParagraphs(['Hắn đích kiếm rơi xuống đất.'], { apiKey: 'k', model: 'gemma-4-31b-it', glossary: '' });
+    expect(body.systemInstruction).toBeUndefined();
+    expect(body.contents[0].parts[0].text).toMatch(/^Bạn là dịch giả[\s\S]*GIỮ NGUYÊN cách xưng hô[\s\S]*---\n\nDịch mượt các đoạn sau:\n\n\[1\] Hắn đích kiếm/);
   });
   it('explains a finished daily quota, a content block and missing paragraphs', async () => {
     (global as any).fetch = jest.fn(async () => err(429, { error: { status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded for metric: generate_content_free_tier_requests, limit: 20, GenerateRequestsPerDayPerProjectPerModel' } }));

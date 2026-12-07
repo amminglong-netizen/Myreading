@@ -14,12 +14,23 @@ export interface GeminiSettings {
   apiKey: string;
   /** Model id without the "models/" prefix; empty = pick automatically. */
   model: string;
-  /** Prefer the lighter model (more free requests per day). */
-  lite: boolean;
+  /** Former switch (kept for old saved settings): true = Flash-Lite. */
+  lite?: boolean;
+  /** Model family: Gemma (open model, many free requests/day), Flash (best), Flash-Lite. */
+  family?: ModelFamily;
   chapters: number;
 }
 
-const DEFAULTS: GeminiSettings = { apiKey: '', model: '', lite: false, chapters: 0 };
+export type ModelFamily = 'gemma' | 'flash' | 'lite';
+
+const DEFAULTS: GeminiSettings = { apiKey: '', model: '', chapters: 0 };
+
+/** Chosen family; Gemma by default (far more free requests per day than Flash). */
+export function familyOf(s: GeminiSettings): ModelFamily {
+  return s.family ?? (s.lite ? 'lite' : 'gemma');
+}
+
+export const isGemma = (model: string) => /^gemma-/.test(model);
 
 export async function getGeminiSettings(): Promise<GeminiSettings> {
   return SettingsRepo.get<GeminiSettings>('gemini', DEFAULTS);
@@ -149,8 +160,18 @@ export function buildBatchMessage(chapters: { title: string; paragraphs: string[
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Picks the newest Flash (or Flash-Lite) text model available to this key. */
-export function pickModel(names: string[], lite: boolean): string | null {
+/** Picks the newest model of the family available to this key (Gemma: the largest instruct model). */
+export function pickModel(names: string[], family: ModelFamily | boolean): string | null {
+  if (family === 'gemma') {
+    const gemma = names
+      .map((n) => n.replace(/^models\//, ''))
+      .filter((n) => /^gemma-\d/.test(n) && /-it\b/.test(n) && !/(embedding|vision|\de\d+b|-3n-)/.test(n));
+    const version = (n: string) => parseFloat(/gemma-(\d+(?:\.\d+)?)/.exec(n)?.[1] ?? '0');
+    const size = (n: string) => Math.max(0, ...[...n.matchAll(/(\d+)b/g)].map((m) => parseInt(m[1], 10)));
+    gemma.sort((a, b) => version(b) - version(a) || size(b) - size(a));
+    return gemma[0] ?? null;
+  }
+  const lite = family === true || family === 'lite';
   const ok = names
     .map((n) => n.replace(/^models\//, ''))
     .filter((n) => /^gemini-/.test(n) && /flash/.test(n) && !/(image|tts|audio|live|embedding|thinking|exp|vision)/.test(n));
@@ -184,8 +205,14 @@ export async function resolveModel(s: GeminiSettings): Promise<string> {
   const names: string[] = Array.isArray(body?.models)
     ? body.models.filter((m: any) => !m.supportedGenerationMethods || m.supportedGenerationMethods.includes('generateContent')).map((m: any) => String(m.name))
     : [];
-  const model = pickModel(names, s.lite);
-  if (!model) throw new GeminiError('Không tìm thấy model Gemini Flash dùng được với khoá này.', 'model');
+  const family = familyOf(s);
+  const model = pickModel(names, family);
+  if (!model) {
+    throw new GeminiError(
+      family === 'gemma' ? 'Khoá này chưa dùng được Gemma — hãy chọn Flash.' : 'Không tìm thấy model Gemini Flash dùng được với khoá này.',
+      'model',
+    );
+  }
   return model;
 }
 
@@ -202,8 +229,9 @@ export async function callGemini(apiKey: string, model: string, system: string, 
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey.trim() },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: 'user', parts: [{ text: user }] }],
+        // Gemma models take no separate system instruction: it goes first in the message.
+        ...(isGemma(model) ? {} : { systemInstruction: { parts: [{ text: system }] } }),
+        contents: [{ role: 'user', parts: [{ text: isGemma(model) ? `${system}\n\n---\n\n${user}` : user }] }],
         generationConfig: { temperature: 0.5 },
         // Novels have fights and romance: block only clearly harmful content.
         safetySettings: ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT'].map(
@@ -227,7 +255,7 @@ export async function callGemini(apiKey: string, model: string, system: string, 
     if (res.status === 404) throw new GeminiError(`Model ${model} không còn dùng được — hãy bấm “Chọn lại model”.`, 'model');
     if (res.status === 429) {
       if (/per ?day|PerDay|daily/i.test(JSON.stringify(body ?? ''))) {
-        throw new GeminiError('Hết lượt miễn phí hôm nay của model này. Thử bật “Flash-Lite” (nhiều lượt hơn) hoặc mai dịch tiếp.', 'quota-day');
+        throw new GeminiError('Hết lượt miễn phí hôm nay của model này. Hãy chọn model “Gemma” (nhiều lượt nhất) hoặc mai dịch tiếp.', 'quota-day');
       }
       if (attempt < 4) {
         await sleep(Math.max(retryDelayMs(body), 15000 * attempt));
@@ -319,7 +347,8 @@ export async function smoothRange(bookId: string, fromIdx: number, count: number
     const model = await resolveModel(s);
     const glossary = await getBookDict(bookId);
     // 2–3 chapters per request, by length.
-    for (const group of planBatches(metas.map((m) => m.charCount))) {
+    // Gemma has a lower tokens-per-minute limit: smaller groups.
+    for (const group of planBatches(metas.map((m) => m.charCount), isGemma(model) ? 14000 : 24000)) {
       if (useSmoothJob.getState().cancel) break;
       const chs = (await Promise.all(group.map((i) => ChaptersRepo.getById(metas[i].id)))).filter((c): c is Chapter => !!c && c.paragraphs.length > 0);
       useSmoothJob.setState((st) => ({ running: st.running && { ...st.running, current: chs.map((c) => c.title).join(' · ') } }));

@@ -8,8 +8,16 @@ import {
   setGeminiSettings,
   smoothRange,
   useSmoothJob,
+  familyOf,
   type GeminiSettings,
+  type ModelFamily,
 } from '../services/gemini';
+
+const FAMILIES: { id: ModelFamily; label: string; hint: string }[] = [
+  { id: 'gemma', label: 'Gemma', hint: 'Model mở của Google: nhiều lượt miễn phí nhất mỗi ngày (hàng nghìn lượt). Câu văn tốt, có thể kém Flash một chút.' },
+  { id: 'flash', label: 'Flash', hint: 'Câu văn hay nhất, nhưng gói miễn phí chỉ có ít lượt mỗi ngày.' },
+  { id: 'lite', label: 'Flash-Lite', hint: 'Nhẹ hơn Flash, nhiều lượt hơn Flash; ít lượt hơn Gemma.' },
+];
 import { Button, ProgressBar } from '../ui/components';
 import { radius, space } from '../ui/theme';
 import type { ReaderTheme } from './settings';
@@ -116,12 +124,21 @@ export function GeminiSection({
             <Text style={{ color: theme.chromeText, fontSize: 15, flex: 1 }}>Hiện bản dịch mượt khi đọc</Text>
             <Switch value={showSmooth} onValueChange={onToggleShow} trackColor={{ true: theme.accent }} />
           </View>
-          <View style={styles.toggle}>
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: theme.chromeText, fontSize: 15 }}>Dùng Flash-Lite</Text>
-              <Text style={muted}>Nhẹ hơn, thường có nhiều lượt miễn phí/ngày hơn; câu văn kém hơn một chút.</Text>
+          <View style={{ gap: 6 }}>
+            <Text style={{ color: theme.chromeText, fontSize: 15 }}>Model</Text>
+            <View style={styles.row}>
+              {FAMILIES.map((f) => (
+                <Button
+                  key={f.id}
+                  compact
+                  kind={familyOf(s) === f.id ? 'primary' : 'secondary'}
+                  title={f.label}
+                  style={{ flex: 1 }}
+                  onPress={() => setGeminiSettings({ family: f.id, lite: undefined, model: '' }).then(setS)}
+                />
+              ))}
             </View>
-            <Switch value={s.lite} onValueChange={(lite) => setGeminiSettings({ lite, model: '' }).then(setS)} trackColor={{ true: theme.accent }} />
+            <Text style={muted}>{FAMILIES.find((f) => f.id === familyOf(s))?.hint}</Text>
           </View>
           <View style={styles.row}>
             {isSmooth ? <Button compact kind="ghost" title="Xoá bản dịch chương này" style={{ flex: 1 }} onPress={() => removeSmooth(chapterId).then(() => onDone?.())} /> : null}

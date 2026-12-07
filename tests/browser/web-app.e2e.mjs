@@ -239,12 +239,12 @@ await test('Gemini dịch mượt: free key, translate the chapter (API mocked),
         status: 200,
         contentType: 'application/json',
         headers: { 'access-control-allow-origin': '*' },
-        body: JSON.stringify({ models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-3.8-flash-lite', supportedGenerationMethods: ['generateContent'] }] }),
+        body: JSON.stringify({ models: ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it'].map((m) => ({ name: `models/${m}`, supportedGenerationMethods: ['generateContent'] })) }),
       });
     }
     seen.model = /models\/([^:]+):generateContent/.exec(url)?.[1];
     const body = JSON.parse(route.request().postData());
-    seen.prompt = body.systemInstruction.parts[0].text;
+    seen.prompt = body.systemInstruction?.parts[0].text ?? body.contents[0].parts[0].text;
     const user = body.contents[0].parts[0].text;
     const lines = [...user.matchAll(/^\[(\d+)\] (.*)$/gm)].map((m) => `[${m[1]}] ✎ ${m[2]}`);
     await route.fulfill({
@@ -263,7 +263,7 @@ await test('Gemini dịch mượt: free key, translate the chapter (API mocked),
   await page.getByRole('button', { name: 'Dịch mượt chương này' }).click();
   await page.getByText('✦ Đã có bản dịch mượt').waitFor({ timeout: 15000 });
   assert.equal(seen.key, 'AIzaSyTest-free-key-0123456789');
-  assert.equal(seen.model, 'gemini-3.8-flash');
+  assert.equal(seen.model, 'gemma-4-31b-it', 'Gemma by default (most free requests)');
   assert.match(seen.prompt, /Cánh cửa bật tung sau một cú đá của hắn/);
   await frame().locator('p', { hasText: '✎ Ở phía Đông' }).waitFor({ timeout: 10000 });
   await shot('web-12-gemini.png');
