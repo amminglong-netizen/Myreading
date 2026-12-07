@@ -208,6 +208,17 @@ describe('.novel.json packages from the Safari bookmarklet', () => {
     expect((await repos.ChaptersRepo.getById(ch1.id))!.paragraphs).toEqual(story(1));
   });
 
+  it('restores a lost first paragraph on re-import', async () => {
+    const svc = require('../src/services/processing');
+    const r1 = await svc.importFiles([pkgFile('j.novel.json', 1, 1, { slug: 'truyen-e' })]);
+    const id = r1.packages[0].bookId;
+    const all = await repos.ChaptersRepo.getAllEditable(id);
+    await repos.ChaptersRepo.replaceAll(id, all.map((c) => ({ ...c, paragraphs: story(1).slice(1) })));
+    const r2 = await svc.importFiles([pkgFile('k.novel.json', 1, 1, { slug: 'truyen-e' })]);
+    expect(r2.packages[0]).toMatchObject({ added: 0, repaired: [1] });
+    expect((await repos.ChaptersRepo.getById(all[0].id))!.paragraphs).toEqual(story(1));
+  });
+
   it('rejects JSON that is not a package', async () => {
     const svc = require('../src/services/processing');
     const path = join(tmp, 'x.json');

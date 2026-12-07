@@ -61,6 +61,13 @@ function reordered(saved: string[], fresh: string[]): boolean {
   return a.every((p, i) => p === b[i]);
 }
 
+/** The new copy has every saved paragraph plus some the saved one lacks (e.g. a lost first paragraph). */
+function completes(saved: string[], fresh: string[]): boolean {
+  if (fresh.length <= saved.length || !saved.length) return false;
+  const have = new Set(fresh);
+  return saved.every((p) => have.has(p));
+}
+
 const bareTitle = (t: string) => {
   const h = parseHeading(t);
   return !h || (h.kind === 'chapter' && !h.name);
@@ -122,7 +129,7 @@ export async function importWebPackage(pkg: WebPackage): Promise<PackageImportRe
         const fresh = incoming.get(n);
         const cleaned = cleanStoryParagraphs(ch.paragraphs, { title: ch.title, novelTitle, number: n });
         // Replace when the saved copy is junk, or the new one is clearly more complete (half chapters).
-        if (fresh && (!isSubstantial(cleaned) || storyChars(fresh.paragraphs) > storyChars(cleaned) * 1.1 || reordered(cleaned, fresh.paragraphs))) {
+        if (fresh && (!isSubstantial(cleaned) || storyChars(fresh.paragraphs) > storyChars(cleaned) * 1.1 || reordered(cleaned, fresh.paragraphs) || completes(cleaned, fresh.paragraphs))) {
           next = { ...fresh, id: ch.id, readAt: ch.readAt };
         } else {
           if (cleaned.length !== ch.paragraphs.length && isSubstantial(cleaned)) next = { ...next, paragraphs: cleaned };

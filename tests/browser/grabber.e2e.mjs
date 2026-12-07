@@ -43,6 +43,8 @@ const paras = (n) => [
   'Ba người đứng thêm một lúc rồi cùng nhau đi về phía quán ăn nhỏ ở đầu con hẻm quen thuộc.',
 ];
 let requests = 0;
+// Like metruyenchu.co: a script on the open page moves the first paragraph out of the content.
+let moveFirst = false;
 const site = createServer((req, res) => {
   requests++;
   const m = /^\/truyen\/than-bi-khoi-phuc\/chuong-(\d+)$/.exec(req.url.split('?')[0]);
@@ -57,8 +59,11 @@ const site = createServer((req, res) => {
           paras(n).map((p) => `<p>${p}</p>`).join(''),
         )}},300)</script>`
       : `<div id="chapter-content">${paras(n).map((p) => `<p>${p}</p>`).join('')}</div>`;
+  const mover = moveFirst
+    ? `<script>(function(){var c=document.getElementById('chapter-content');var p=c&&c.querySelector('p');if(p){var box=document.createElement('div');box.className='drop-cap-box';box.appendChild(p);document.body.insertBefore(box,document.body.firstChild);}})()</script>`
+    : '';
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(
-    `<!DOCTYPE html><html><head><meta charset="utf-8">${head}</head><body>${nav}<h1>Chương ${n}: Ma Vật ${n}</h1>${body}</body></html>`,
+    `<!DOCTYPE html><html><head><meta charset="utf-8">${head}</head><body>${nav}<h1>Chương ${n}: Ma Vật ${n}</h1>${body}${mover}</body></html>`,
   );
 });
 await Promise.all([new Promise((r) => app.listen(0, r)), new Promise((r) => site.listen(0, r))]);
@@ -143,6 +148,30 @@ await test('bookmarklet on a chapter page downloads chapters (incl. JS-rendered)
   assert.deepEqual(pkg.chapters.map((c) => c.n), [3, 4, 5, 6, 7, 8]);
   assert.deepEqual(pkg.chapters[4].paragraphs, paras(7), 'JS-rendered chapter read via hidden page');
   assert.equal(pkg.chapters[0].title, 'Chương 3: Ma Vật 3');
+});
+
+await test('the open chapter keeps its first paragraph even if a page script moved it (read from the page source)', async () => {
+  moveFirst = true;
+  try {
+    await page.goto(`${siteOrigin}/truyen/than-bi-khoi-phuc/chuong-2`);
+    await page.waitForTimeout(300);
+    await runBookmarklet(shortCode);
+    const overlay = page.locator('#novel-reader-grabber');
+    const inputs = overlay.locator('input[type=number]');
+    await inputs.nth(0).fill('2');
+    await inputs.nth(1).fill('3');
+    await overlay.getByRole('button', { name: 'Bắt đầu tải' }).click();
+    await overlay.getByText(/^Xong \d+ chương/).waitFor({ timeout: 60000 });
+    const dl = page.waitForEvent('download');
+    await overlay.getByRole('button', { name: 'Tải tệp xuống' }).click();
+    const d = await dl;
+    const path = join(dir, 'first-para.json');
+    await d.saveAs(path);
+    const pkg = JSON.parse(readFileSync(path, 'utf8'));
+    for (const c of pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n), `chapter ${c.n} complete from its first paragraph`);
+  } finally {
+    moveFirst = false;
+  }
 });
 
 await test('the full (self-contained) bookmarklet also opens the grabber', async () => {

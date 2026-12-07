@@ -205,7 +205,19 @@ function run() {
       for (let n = a; n <= b && !stop && !ended; n += 3) {
         const nums = [n, n + 1, n + 2].filter((k) => k <= b);
         const results = await Promise.all(
-          nums.map((k) => (k === parsed.number && substantial(here) ? Promise.resolve(here) : fetchChapter(parsed.template, k))),
+          nums.map((k) =>
+            // The open chapter is also taken from the page source: scripts on the open page may
+            // have moved or hidden parts of it (e.g. the first paragraph). The open page is only a fallback.
+            k === parsed.number
+              ? fetchChapter(parsed.template, k).then(
+                  (r) => (r !== 'not-found' && substantial(r) ? r : substantial(here) ? here : r),
+                  (e) => {
+                    if (substantial(here)) return here;
+                    throw e;
+                  },
+                )
+              : fetchChapter(parsed.template, k),
+          ),
         );
         for (let i = 0; i < results.length; i++) {
           const r = results[i];
