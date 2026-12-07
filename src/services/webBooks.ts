@@ -6,7 +6,7 @@ import { parseHeading } from '../core/chapters/patterns';
 import type { WebPackage } from '../core/web/package';
 import { cleanStoryParagraphs, isSubstantial, storyChars, type ExtractedChapter } from '../core/web/extract';
 import { newId } from '../storage/db';
-import { BooksRepo, ChaptersRepo, SettingsRepo, type ChapterInput } from '../storage/repositories';
+import { BooksRepo, ChaptersRepo, PolishedRepo, SettingsRepo, type ChapterInput } from '../storage/repositories';
 import { useLibrary } from '../stores';
 
 export function toInput(n: number, c: ExtractedChapter): ChapterInput {
@@ -50,6 +50,8 @@ export interface PackageImportResult {
   repaired: number[];
   /** Chapters of the package without real story text (not imported). */
   skipped: number[];
+  /** Chapters that got a smooth translation from this package ("Dịch truyện" page). */
+  translated: number[];
 }
 
 /** Same paragraphs in another order (a chapter saved scrambled by an older grabber). */
@@ -165,6 +167,7 @@ export async function importWebPackage(pkg: WebPackage): Promise<PackageImportRe
     const prev = await getNextLink(bookId);
     if (!prev || pkg.next.n >= prev.n) await SettingsRepo.set(`webnext:${bookId}`, pkg.next);
   }
+  const translated = await saveTranslations(bookId, pkg);
   await useLibrary.getState().reload();
   added.sort((a, b) => a - b);
   return {
@@ -176,5 +179,22 @@ export async function importWebPackage(pkg: WebPackage): Promise<PackageImportRe
     lastAdded: added[added.length - 1] ?? null,
     repaired,
     skipped,
+    translated,
   };
+}
+
+/** Saves the `translated` paragraphs of a package as the chapters' smooth version (✦). */
+async function saveTranslations(bookId: string, pkg: WebPackage): Promise<number[]> {
+  const withText = pkg.chapters.filter((c) => c.translated?.length);
+  if (!withText.length) return [];
+  const byNumber = new Map<number, string>();
+  for (const m of await ChaptersRepo.listMeta(bookId)) if (m.startPage != null && !byNumber.has(m.startPage)) byNumber.set(m.startPage, m.id);
+  const done: number[] = [];
+  for (const c of withText) {
+    const chapterId = byNumber.get(c.n);
+    if (!chapterId) continue;
+    await PolishedRepo.put({ chapterId, bookId, paragraphs: c.translated!, model: pkg.model ?? 'claude', createdAt: Date.now() });
+    done.push(c.n);
+  }
+  return done;
 }

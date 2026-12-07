@@ -79,6 +79,7 @@ export default function ImportScreen() {
         const parts = [
           p.added ? `${p.appended ? 'nối thêm' : 'thêm'} ${p.added} chương (${p.firstAdded}–${p.lastAdded})` : null,
           p.repaired.length ? `sửa ${p.repaired.length} chương bị lỗi (${range(p.repaired)})` : null,
+          p.translated.length ? `thêm bản dịch mượt ✦ cho ${p.translated.length} chương (${p.translated[0]}–${p.translated[p.translated.length - 1]})` : null,
           p.skipped.length ? `bỏ qua ${p.skipped.length} chương không có nội dung (${range(p.skipped)}) — hãy lấy lại các chương này` : null,
         ].filter(Boolean);
         return `• ${p.title}: ${parts.length ? parts.join('; ') : 'các chương trong tệp đã có sẵn'}`;

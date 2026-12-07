@@ -10,6 +10,8 @@ export interface PackageChapter {
   n: number;
   title: string;
   paragraphs: string[];
+  /** Smooth translation of `paragraphs` (packages made by the "Dịch truyện" page). */
+  translated?: string[];
 }
 
 export interface WebPackage {
@@ -24,11 +26,17 @@ export interface WebPackage {
   chapters: PackageChapter[];
   /** Real link of the chapter after the last one (sites whose links carry the chapter title). */
   next?: { n: number; url: string } | null;
+  /** 'translation': chapters carry a `translated` version (saved as "dịch mượt"). */
+  kind?: 'translation';
+  /** Model that made the translation. */
+  model?: string;
 }
 
 export function buildPackage(p: Omit<WebPackage, 'type' | 'version' | 'createdAt'>): WebPackage {
   return { type: PACKAGE_TYPE, version: 1, createdAt: Date.now(), ...p };
 }
+
+const clean = (list: unknown[]) => list.filter((p): p is string => typeof p === 'string' && !!p.trim()).map((p) => p.trim());
 
 /** Parses and validates a package; throws a readable error for anything else. */
 export function parsePackage(text: string): WebPackage {
@@ -44,7 +52,12 @@ export function parsePackage(text: string): WebPackage {
   if (!Array.isArray(d.chapters)) throw new Error('Gói truyện không có chương nào.');
   const chapters = d.chapters
     .filter((c): c is PackageChapter => !!c && Number.isFinite(c.n) && typeof c.title === 'string' && Array.isArray(c.paragraphs))
-    .map((c) => ({ n: c.n, title: c.title.trim() || `Chương ${c.n}`, paragraphs: c.paragraphs.filter((p) => typeof p === 'string' && p.trim()).map((p) => p.trim()) }))
+    .map((c) => {
+      const out: PackageChapter = { n: c.n, title: c.title.trim() || `Chương ${c.n}`, paragraphs: clean(c.paragraphs) };
+      const t = Array.isArray(c.translated) ? clean(c.translated) : [];
+      if (t.length) out.translated = t;
+      return out;
+    })
     .filter((c) => c.paragraphs.length > 0)
     .sort((a, b) => a.n - b.n);
   if (!chapters.length) throw new Error('Gói truyện không có chương nào có nội dung.');
@@ -57,6 +70,7 @@ export function parsePackage(text: string): WebPackage {
     host: d.host ?? '',
     createdAt: d.createdAt ?? Date.now(),
     chapters,
+    ...(chapters.some((c) => c.translated) ? { kind: 'translation' as const, model: typeof d.model === 'string' ? d.model : 'claude' } : {}),
     next: d.next && Number.isFinite(d.next.n) && typeof d.next.url === 'string' && /^https?:\/\//.test(d.next.url) ? { n: d.next.n, url: d.next.url } : null,
   };
 }

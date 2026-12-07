@@ -126,7 +126,7 @@ describe('.novel.json packages from the Safari bookmarklet', () => {
   const story = (n: number) =>
     Array.from({ length: 6 }, (_, i) => `Nội dung chương ${n}, đoạn ${i + 1}: Phương Bình cùng Diêu Tuấn tụ hợp ở phía Đông khu căn cứ, trời đã tối.`);
   const junk = ['Trang chủ › Huyền Huyễn › Ma Vật Tế Đàn', 'Màu nền Font chữ Chiều cao dòng', 'MA VẬT TẾ ĐÀN', '‹Chương trước', 'Chương tiếp ›'];
-  const pkgFile = (name: string, from: number, to: number, opts: { junkAt?: number[]; skip?: number[]; slug?: string } = {}) => {
+  const pkgFile = (name: string, from: number, to: number, opts: { junkAt?: number[]; skip?: number[]; slug?: string; translate?: number[] } = {}) => {
     const { buildPackage } = require('../src/core/web/package');
     const pkg = buildPackage({
       title: 'Ma Vật Tế Đàn',
@@ -139,7 +139,9 @@ describe('.novel.json packages from the Safari bookmarklet', () => {
           n,
           title: `Chương ${n}: Tên ${n}`,
           paragraphs: opts.junkAt?.includes(n) ? junk : [...junk.slice(0, 3), `Chương ${n}: Tên ${n}`, ...story(n), ...junk.slice(3)],
+          ...(opts.translate?.includes(n) ? { translated: [`Bản dịch mượt chương ${n}.`, '  ', 'Đoạn hai.'] } : {}),
         })),
+      ...(opts.translate ? { model: 'claude-haiku-5-5' } : {}),
     });
     const path = join(tmp, name);
     writeFileSync(path, JSON.stringify(pkg));
@@ -217,6 +219,21 @@ describe('.novel.json packages from the Safari bookmarklet', () => {
     const r2 = await svc.importFiles([pkgFile('k.novel.json', 1, 1, { slug: 'truyen-e' })]);
     expect(r2.packages[0]).toMatchObject({ added: 0, repaired: [1] });
     expect((await repos.ChaptersRepo.getById(all[0].id))!.paragraphs).toEqual(story(1));
+  });
+
+  it('saves translated chapters from the "Dịch truyện" page as the smooth version', async () => {
+    const svc = require('../src/services/processing');
+    const r1 = await svc.importFiles([pkgFile('t1.novel.json', 1, 3, { slug: 'truyen-dich' })]);
+    const id = r1.packages[0].bookId;
+    const r2 = await svc.importFiles([pkgFile('t2.novel.json', 1, 4, { slug: 'truyen-dich', translate: [2, 3, 4] })]);
+    expect(r2.packages[0]).toMatchObject({ bookId: id, added: 1, translated: [2, 3, 4] });
+    const metas = await repos.ChaptersRepo.listMeta(id);
+    const ch2 = metas.find((m) => m.startPage === 2)!;
+    const p = await repos.PolishedRepo.get(ch2.id);
+    expect(p).toMatchObject({ bookId: id, paragraphs: ['Bản dịch mượt chương 2.', 'Đoạn hai.'], model: 'claude-haiku-5-5' });
+    expect((await repos.PolishedRepo.ids(id)).size).toBe(3);
+    // The original text stays untouched.
+    expect((await repos.ChaptersRepo.getById(ch2.id))!.paragraphs).toEqual(story(2));
   });
 
   it('rejects JSON that is not a package', async () => {

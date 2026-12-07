@@ -47,6 +47,8 @@
 
 **Dịch mượt bằng Gemini** (trong bảng Thuần Việt): khoá Gemini miễn phí (Google AI Studio) lưu trên máy; chọn model: **Gemma** (mặc định — nhiều lượt miễn phí nhất; chậm hơn vì tự suy nghĩ trước khi viết, ~1–3 phút/chương, 1 chương/lượt), Flash (câu hay nhất, ít lượt), Flash-Lite; app tự chọn bản mới nhất khoá dùng được; dịch chương này / 5 / 20 chương tiếp — **mỗi lượt gộp 2–3 chương** (≤ 24.000 chữ), chương trả về thiếu đoạn được dịch lại riêng; bỏ qua chương đã dịch, dừng giữa chừng; mỗi chương ≈ 1 lượt; hiện tiến độ trực tiếp (đang suy nghĩ / đang viết … ký tự / đang chờ giới hạn phút), tự dừng nếu đứng quá 2,5 phút; máy chủ quá tải (503) → chờ và thử lại, rồi tự đổi model (Gemma bản khác → Flash-Lite); bản dịch lưu trên máy, đọc offline; bật/tắt hiển thị; xoá bản dịch từng chương; báo rõ khi hết lượt trong ngày, khoá sai, hoặc bị bộ lọc nội dung chặn.
 
+**Dịch bằng Claude** (trang “Dịch truyện”, chạy trong app Claude, dùng lượt của gói Claude của người dùng — không cần khoá API): mở tệp .novel.json → dịch 10 / 20 / 50 chương tiếp bằng Claude Haiku (cùng lời dặn như Gemini, giữ ta/ngươi, bảng tên riêng), mỗi chương một yêu cầu, xem chữ hiện ra trực tiếp, giữ màn hình sáng, lưu tiến độ để chạy tiếp; hết lượt Claude thì dừng và báo; nút “Tải bản dịch” tạo tệp `…-da-dich.novel.json` (gói truyện bình thường + `translated` cho mỗi chương đã dịch). Nhập tệp này vào app: chương gốc được nhập/nối như mọi gói, bản dịch lưu làm bản dịch mượt ✦ của chương cùng số. Chỉ chạy khi trang đang mở (iOS không chạy trang ngầm).
+
 **Bản web (GitHub Pages)**: cùng mã nguồn, chạy trong Safari/Chrome, thêm vào màn hình chính như app (manifest + service worker để mở offline), dữ liệu lưu IndexedDB.
 
 ## Chưa hoàn thiện / giới hạn
