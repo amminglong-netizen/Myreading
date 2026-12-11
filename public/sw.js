@@ -23,16 +23,7 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || !req.url.startsWith(self.location.origin)) return;
   if (req.mode === 'navigate') {
-    e.respondWith(
-      // Bypass the HTTP cache (GitHub Pages caches pages for 10 minutes) so an update is seen at once.
-      fetch(req, { cache: 'no-store' })
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(SCOPE, copy));
-          return res;
-        })
-        .catch(() => caches.match(SCOPE)),
-    );
+    e.respondWith(navigate(req));
     return;
   }
   e.respondWith(
@@ -49,3 +40,19 @@ self.addEventListener('fetch', (e) => {
     ),
   );
 });
+
+// Pages: try the network (bypassing GitHub Pages' 10-minute HTTP cache so an update is seen at once),
+// but if it is slow or unreachable, open the saved copy after a few seconds so the app still starts.
+async function navigate(req) {
+  const saved = await caches.match(SCOPE);
+  const net = fetch(req, { cache: 'no-store' }).then((res) => {
+    if (res.ok) {
+      const copy = res.clone();
+      caches.open(CACHE).then((c) => c.put(SCOPE, copy));
+    }
+    return res;
+  });
+  if (!saved) return net;
+  const timeout = new Promise((resolve) => setTimeout(() => resolve(saved), 3500));
+  return Promise.race([net.catch(() => saved), timeout]);
+}
