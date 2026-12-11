@@ -25,6 +25,9 @@ export interface ChapterUrl {
 
 const CHAPTER_SEGMENT = /([/_-])(chuong|chapter|chap|ch|c)([-_]?)(\d{1,6})(?=[/._?#-]|$)/i;
 
+/** Last path segment is only the chapter number, after a slug that has letters and a dash. */
+const BARE_NUMBER = /^(\/(?:[^/]+\/)*[^/]*[a-z][^/]*-[^/]*\/)(\d{1,6})(\/?)$/i;
+
 export function normalizeUrl(input: string): string | null {
   const s = input.trim();
   if (!s) return null;
@@ -43,7 +46,19 @@ export function parseChapterUrl(input: string): ChapterUrl | null {
   if (!url) return null;
   const u = new URL(url);
   const m = CHAPTER_SEGMENT.exec(u.pathname);
-  if (!m || m.index === undefined) return null;
+  if (!m || m.index === undefined) {
+    // Bare number after the novel's slug: …/truyen/ten-truyen/12 (metruyenyy and similar).
+    const bare = BARE_NUMBER.exec(u.pathname);
+    if (!bare) return null;
+    const slug = /\/([^/]+)\/$/.exec(bare[1])![1];
+    return {
+      template: `${u.origin}${bare[1]}{n}${bare[3]}${u.search}`,
+      number: parseInt(bare[2], 10),
+      novelUrl: `${u.origin}${bare[1].replace(/\/$/, '')}`,
+      slug,
+      titled: false,
+    };
+  }
   const number = parseInt(m[4], 10);
   const before = u.pathname.slice(0, m.index);
   let after = u.pathname.slice(m.index + m[0].length);

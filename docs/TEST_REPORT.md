@@ -24,7 +24,7 @@ Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrom
 | Đóng gói Metro → Hermes bytecode iOS + Android | `npx expo export -p ios -p android` | ✅ iOS 9,4 MB · Android 9,6 MB |
 | expo-doctor | `npx expo-doctor` | 18/20 (2 mục cần mạng tới exp.host, không phải lỗi dự án) |
 
-**Tổng: 192 test tự động (138 Jest + 17 runtime đọc + 18 end-to-end bản web + 9 end-to-end Lấy truyện + 10 bố cục trang), tất cả đạt.**
+**Tổng: 193 test tự động (139 Jest + 17 runtime đọc + 18 end-to-end bản web + 9 end-to-end Lấy truyện + 10 bố cục trang), tất cả đạt.**
 
 Bản web được kiểm tra đúng như GitHub Pages phục vụ (đường dẫn `/Myreading/`, trang 404 dự phòng): mở trang gốc → thư viện trống,
 nhập PDF qua hộp chọn tệp, xử lý, mở sách, chạm cạnh lật trang, mục lục, chuyển cuộn dọc, tải lại trang vẫn đúng vị trí,

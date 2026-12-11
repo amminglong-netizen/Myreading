@@ -29,6 +29,14 @@ describe('chapter URLs', () => {
     expect(parseChapterUrl('https://site.com/truyen/abc')).toBeNull();
     expect(normalizeUrl('not a url')).toBeNull();
   });
+  it('parses links whose last segment is only the chapter number', () => {
+    const u = parseChapterUrl('https://metruyenyy.fun/m/truyen/mi-luc-thang-day-theo-cao-trung-bat-dau-thanh-nam-than/1');
+    expect(u).toMatchObject({ number: 1, slug: 'mi-luc-thang-day-theo-cao-trung-bat-dau-thanh-nam-than', titled: false });
+    expect(chapterUrl(u!.template, 2)).toBe('https://metruyenyy.fun/m/truyen/mi-luc-thang-day-theo-cao-trung-bat-dau-thanh-nam-than/2');
+    expect(u!.novelUrl).toBe('https://metruyenyy.fun/m/truyen/mi-luc-thang-day-theo-cao-trung-bat-dau-thanh-nam-than');
+    expect(parseChapterUrl('https://site.com/page/2')).toBeNull();
+    expect(parseChapterUrl('https://site.com/2024/05')).toBeNull();
+  });
   it('makes a readable fallback title from a slug', () => {
     expect(titleFromSlug('ta-khong-lam-nguoi')).toBe('Ta Khong Lam Nguoi');
   });
