@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 import type { Chapter } from '../storage/models';
 import { ChaptersRepo, PolishedRepo, SettingsRepo } from '../storage/repositories';
-import { getBookDict } from './thuanViet';
+import { getBookGlossary as getBookDict } from './dictionary';
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 

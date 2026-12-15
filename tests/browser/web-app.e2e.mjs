@@ -210,23 +210,118 @@ await test('imports a novel from a chapter link (proxy mocked) and reads it', as
   await frame().locator('h1.ch-title', { hasText: 'Chương 402' }).waitFor({ timeout: 15000 });
 });
 
-await test('Thuần Việt: switch on converts the chapter offline; own dictionary; switch off restores', async () => {
+await test('Thuần Việt: offline conversion, style, quick edit while reading, switch off restores', async () => {
   let external = 0;
-  page.on('request', (r) => {
+  const count = (r) => {
     if (!r.url().startsWith(origin)) external++;
-  });
+  };
+  page.on('request', count);
   await page.mouse.click(195, 420);
   await page.getByRole('button', { name: 'Thuần Việt' }).click();
   await page.getByRole('switch').first().click();
   await frame().locator('p', { hasText: 'còn có một phụ nữ trẻ tuổi' }).waitFor({ timeout: 10000 });
   await frame().locator('p', { hasText: 'Phương Bình gật đầu chào hỏi, thật ra trong lòng' }).waitFor({ timeout: 10000 });
-  await page.getByPlaceholder(/Lâm Phàm = Lâm Phạm/).fill('Diêu Đồng = Diêu Đồng Đồng');
-  await page.getByRole('button', { name: 'Lưu từ điển truyện' }).click();
-  await frame().locator('p', { hasText: 'em họ của ta, Diêu Đồng Đồng' }).waitFor({ timeout: 10000 });
+  // "Giữ phong cách truyện" keeps Hán Việt words; back to "tự nhiên".
+  await page.getByRole('radio', { name: /Sát nghĩa/ }).click();
+  await frame().locator('p', { hasText: 'gật đầu chào hỏi, kỳ thật trong lòng' }).waitFor({ timeout: 10000 });
+  await page.getByRole('radio', { name: /Thuần Việt tự nhiên/ }).click();
+  await frame().locator('p', { hasText: 'gật đầu chào hỏi, thật ra trong lòng' }).waitFor({ timeout: 10000 });
   await shot('web-11-thuan-viet.png');
+  await page.getByRole('button', { name: 'Đóng' }).last().click();
+
+  // Quick edit: select a converted word on the page → "Sửa từ" → save → the chapter updates.
+  await frame().locator('p', { hasText: 'phụ nữ trẻ tuổi' }).evaluate((p) => {
+    const node = [...p.childNodes].find((n) => n.nodeType === 3 && n.textContent.includes('phụ nữ'));
+    const i = node.textContent.indexOf('phụ nữ');
+    const r = p.ownerDocument.createRange();
+    r.setStart(node, i);
+    r.setEnd(node, i + 'phụ nữ'.length);
+    const sel = p.ownerDocument.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    p.ownerDocument.dispatchEvent(new Event('selectionchange'));
+  });
+  await page.getByRole('button', { name: 'Sửa từ trong từ điển' }).click();
+  await page.getByLabel('Từ gốc trong bản convert').waitFor();
+  assert.equal(await page.getByLabel('Từ gốc trong bản convert').inputValue(), 'nữ nhân', 'maps the shown word back to the convert wording');
+  await page.getByLabel('Cách viết muốn đọc').fill('cô gái');
+  await page.getByRole('button', { name: 'Lưu vào từ điển' }).click();
+  await frame().locator('p', { hasText: 'còn có một cô gái trẻ tuổi' }).waitFor({ timeout: 10000 });
+  await shot('web-11b-quick-edit.png');
   assert.equal(external, 0, 'no network calls (offline, free)');
-  await page.getByRole('switch').first().click(); // back to the original
+  page.off('request', count);
+
+  // Switch off: the original text comes back.
+  await page.mouse.click(195, 420);
+  await page.getByRole('button', { name: 'Thuần Việt' }).click();
+  await page.getByRole('switch').first().click();
   await frame().locator('p', { hasText: 'còn có một nữ nhân trẻ tuổi' }).waitFor({ timeout: 10000 });
+  await page.getByRole('switch').first().click();
+  await frame().locator('p', { hasText: 'còn có một cô gái trẻ tuổi' }).waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: 'Đóng' }).last().click();
+});
+
+await test('Dictionary screen: search, add, edit, switch off, import with preview, export; survives reload', async () => {
+  await page.goto(`${origin}/${REPO}/web/dictionary`);
+  await page.getByText('Hoạt động hoàn toàn không cần mạng · lưu trên máy').waitFor({ timeout: 15000 });
+  // Search with or without accents finds built-in entries; the quick edit from the reader is listed.
+  await page.getByLabel('Tìm trong từ điển').fill('thuc luc');
+  await page.getByRole('button', { name: /^thực lực, sức mạnh/ }).waitFor();
+  await page.getByLabel('Tìm trong từ điển').fill('nữ nhân');
+  await page.getByRole('button', { name: /^nữ nhân, cô gái/ }).waitFor();
+  // Add an entry.
+  await page.getByLabel('Tìm trong từ điển').fill('');
+  await page.getByRole('button', { name: 'Thêm' }).click();
+  await page.getByLabel('Từ gốc', { exact: true }).fill('Diêu Đồng');
+  await page.getByLabel('Nghĩa', { exact: true }).fill('Diêu Đồng Đồng');
+  await page.getByText('Tên riêng', { exact: true }).click();
+  await page.getByRole('button', { name: 'Lưu', exact: true }).click();
+  await page.getByText('Đã lưu “Diêu Đồng”.').waitFor();
+  await page.getByRole('button', { name: 'Của tôi' }).click();
+  await page.getByRole('button', { name: /^Diêu Đồng, Diêu Đồng Đồng/ }).click();
+  // Edit: add an alternative and a context rule.
+  await page.getByLabel('Nghĩa khác').fill('Đồng Đồng');
+  await page.getByText('Quy tắc ngữ cảnh').click();
+  await page.getByLabel('Không dùng khi ngay trước là').fill('chị');
+  await page.getByRole('button', { name: 'Lưu', exact: true }).click();
+  await page.getByText('Đã lưu “Diêu Đồng”.').waitFor();
+  // Switch off a built-in entry.
+  await page.getByRole('button', { name: 'Tất cả' }).click();
+  await page.getByLabel('Tìm trong từ điển').fill('thủ cơ');
+  await page.getByRole('button', { name: /^thủ cơ, điện thoại/ }).click();
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Tắt mục có sẵn' }).click();
+  await page.getByText('Đã tắt “thủ cơ”.').waitFor();
+  // Import a TXT file: preview shows new / conflicting entries; apply.
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Nhập tệp' }).click();
+  await (await chooser).setFiles({ name: 'goi-thu.txt', mimeType: 'text/plain', buffer: Buffer.from('## category: term\nlinh khí=khí thiêng\nphụ thân=bố\nsai dòng', 'utf8') });
+  await page.getByText('Xem trước khi nhập').waitFor();
+  await page.getByText('1 dòng lỗi', { exact: false }).waitFor();
+  await page.getByRole('button', { name: 'Nghĩa phụ' }).click();
+  await shot('web-13-dict-import.png');
+  await page.getByRole('button', { name: /^Nhập \d+ mục$/ }).click();
+  await page.getByText(/Đã nhập 1 mục/).waitFor();
+  await page.getByLabel('Tìm trong từ điển').fill('linh khí');
+  await page.getByRole('button', { name: /^linh khí, khí thiêng/ }).waitFor();
+  // Export my entries as JSON.
+  await page.getByRole('button', { name: 'Xuất / sao lưu' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Xuất tệp' }).click();
+  const file = await download;
+  assert.equal(file.suggestedFilename(), 'tu-dien-cua-toi.json');
+  const exported = JSON.parse(await (await import('node:fs/promises')).readFile(await file.path(), 'utf8'));
+  assert.ok(exported.dictionary.some((e) => e.source === 'Diêu Đồng' && e.alts?.[0] === 'Đồng Đồng' && e.context?.notBefore?.[0] === 'chị'));
+  await page.getByRole('button', { name: 'Đóng' }).last().click();
+  await shot('web-14-dictionary.png');
+  // Everything is still there after a reload.
+  await page.reload();
+  await page.getByRole('button', { name: 'Của tôi' }).click();
+  await page.getByRole('button', { name: /^Diêu Đồng, Diêu Đồng Đồng/ }).waitFor({ timeout: 15000 });
+  // …and the reader uses it.
+  await page.goto(`${origin}/${REPO}/web/`);
+  await page.getByText('Thần Bí Khôi Phục', { exact: true }).first().click();
+  await frame().locator('p', { hasText: 'em họ của ta, Diêu Đồng Đồng' }).waitFor({ timeout: 15000 });
 });
 
 await test('Gemini dịch mượt: free key, translate the chapter (API mocked), toggle', async () => {

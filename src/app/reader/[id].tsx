@@ -20,10 +20,11 @@ import { READER_HTML } from '@/reader/readerHtml';
 import { runtimeSettings, THEMES } from '@/reader/settings';
 import { ReadingSettingsPanel } from '@/reader/ReadingSettingsPanel';
 import { ThuanVietPanel } from '@/reader/ThuanVietPanel';
-import { converterForBook, useDictVersion } from '@/services/thuanViet';
+import { QuickEditSheet, type QuickEditData } from '@/reader/QuickEditSheet';
+import { convertedChapter, engineFor, useDictVersion } from '@/services/dictionary';
+import { locate } from '@/core/dict/engine';
 import { useSmoothJob } from '@/services/gemini';
 import { PolishedRepo } from '@/storage/repositories';
-import type { Converter } from '@/core/text/thuanViet';
 import { COPY_LIMIT_CHARS, displayNumber, planRange, rangeLabel, resolveChapter } from '@/reader/copyRange';
 import { TocList } from '@/ui/TocList';
 import { Button, EmptyState, IconButton, ProgressBar, Sheet } from '@/ui/components';
@@ -159,7 +160,7 @@ export default function ReaderScreen() {
   }, [bookId, params.chapter, params.paragraph, params.offset]);
 
   const pureRef = useRef(settings.pureViet);
-  const converter = useRef<Converter | null>(null);
+  const styleRef = useRef(settings.vietStyle);
   const convertedCache = useRef<Map<string, ShownChapter>>(new Map());
   const showSmoothRef = useRef(settings.showSmooth);
   const smoothCache = useRef<Map<string, string[] | null>>(new Map());
@@ -190,12 +191,12 @@ export default function ReaderScreen() {
         if (sm) return { ...ch, paragraphs: sm, smooth: true };
       }
       if (!pureRef.current) return ch;
-      // "Thuần Việt": converted on the fly (instant, offline); the stored text stays untouched.
+      // "Thuần Việt": converted with the offline dictionary (saved per chapter and reused until a
+      // dictionary change touches it); the stored text stays untouched.
       const hit = convertedCache.current.get(ch.id);
       if (hit) return hit;
-      if (!converter.current) converter.current = await converterForBook(bookId);
-      const conv = converter.current;
-      const shown: ShownChapter = { ...ch, title: conv(ch.title), paragraphs: ch.paragraphs.map(conv), converted: true };
+      const conv = await convertedChapter(bookId, ch, styleRef.current ?? 'natural');
+      const shown: ShownChapter = { ...ch, title: conv.title, paragraphs: conv.paragraphs, converted: true };
       convertedCache.current.set(ch.id, shown);
       if (convertedCache.current.size > 8) {
         const first = convertedCache.current.keys().next().value;
@@ -270,16 +271,22 @@ export default function ReaderScreen() {
   // A dictionary changed or the switch was flipped: re-render the chapter being read.
   const dictVersion = useDictVersion((s) => s.version);
   const dictSeen = useRef(dictVersion);
+  const skipNextReload = useRef(false);
   useEffect(() => {
-    const switched = pureRef.current !== settings.pureViet;
+    const switched = pureRef.current !== settings.pureViet || styleRef.current !== settings.vietStyle;
     const dictChanged = dictSeen.current !== dictVersion;
     if (!switched && !dictChanged) return;
     pureRef.current = settings.pureViet;
+    styleRef.current = settings.vietStyle;
     dictSeen.current = dictVersion;
-    converter.current = null;
     convertedCache.current.clear();
+    // A quick-edit saved with "apply now" off keeps the chapter on screen as it is.
+    if (skipNextReload.current && !switched) {
+      skipNextReload.current = false;
+      return;
+    }
     if (contentShown && (switched || settings.pureViet)) void reloadCurrent();
-  }, [settings.pureViet, dictVersion, contentShown, reloadCurrent]);
+  }, [settings.pureViet, settings.vietStyle, dictVersion, contentShown, reloadCurrent]);
 
   // ---------- progress ----------
 
@@ -546,6 +553,45 @@ export default function ReaderScreen() {
   };
 
   // Copy actions start the clipboard write synchronously inside the tap (required by Safari).
+  // ---------- quick dictionary edit ----------
+  const [quick, setQuick] = useState<QuickEditData | null>(null);
+  const startQuickEdit = async () => {
+    const sel = await requestSelection();
+    const text = String(sel?.text ?? '').replace(/\s+/g, ' ').trim();
+    if (!sel?.anchor || !text) {
+      showToast('Chọn một từ hoặc cụm từ để sửa');
+      return;
+    }
+    if (text.length > 80) {
+      showToast('Chọn ngắn hơn: một từ hoặc cụm từ');
+      return;
+    }
+    let source = text;
+    let shown = text;
+    try {
+      const engine = await engineFor(bookId, settings.vietStyle);
+      const idx = sel.anchor.ch as number;
+      const original = chapterCache.current.get(idx) ?? (await ChaptersRepo.getByIndex(bookId, idx));
+      const para = original?.paragraphs[sel.anchor.i];
+      const smoothShown = settings.showSmooth && original && smoothIdsRef.current.has(original.id);
+      if (settings.pureViet && para && !smoothShown && sel.end > sel.start) {
+        // Map the selection in the converted paragraph back to the convert wording.
+        const conv = engine.convertWithSegments(para);
+        if (conv.text.slice(sel.start, sel.end).trim() === text || conv.text.includes(text)) {
+          const loc = locate(conv, sel.start, sel.end);
+          source = loc.source || text;
+          shown = loc.shown || text;
+        }
+      } else if (!smoothShown) {
+        shown = engine(text);
+      }
+    } catch {
+      // fall back to the selected text
+    }
+    send({ type: 'clearSelection' });
+    setQuick({ source, shown });
+  };
+
   const copySelection = () => {
     const text = requestSelection().then((sel) => (sel?.text ? String(sel.text) : ''));
     copyText(text)
@@ -731,6 +777,11 @@ export default function ReaderScreen() {
             <Ionicons name="color-wand-outline" size={18} color={theme.accent} />
             <Text style={[styles.selText, { color: theme.accent }]}>Đánh dấu</Text>
           </Pressable>
+          <View style={[styles.selDivider, { backgroundColor: theme.border }]} />
+          <Pressable onPress={startQuickEdit} style={styles.selBtn} accessibilityRole="button" accessibilityLabel="Sửa từ trong từ điển">
+            <Ionicons name="create-outline" size={18} color={theme.chromeText} />
+            <Text style={[styles.selText, { color: theme.chromeText }]}>Sửa từ</Text>
+          </Pressable>
         </View>
       ) : null}
 
@@ -877,11 +928,34 @@ export default function ReaderScreen() {
         <SheetRow icon="settings-outline" title="Tất cả cài đặt đọc" theme={theme} onPress={() => { setSheet(null); router.push('/settings'); }} />
       </Sheet>
 
+      <QuickEditSheet
+        data={quick}
+        bookId={bookId}
+        theme={theme}
+        onClose={() => setQuick(null)}
+        onSaved={(applyNow, msg) => {
+          if (!applyNow) skipNextReload.current = true;
+          showToast(msg);
+        }}
+        onOpenDictionary={() => {
+          setQuick(null);
+          router.push({ pathname: '/dictionary', params: { book: bookId } });
+        }}
+      />
+
       <Sheet visible={sheet === 'viet'} onClose={() => setSheet(null)} title="Thuần Việt" background={theme.chrome} textColor={theme.chromeText} height="80%">
         <ThuanVietPanel
           bookId={bookId}
           enabled={settings.pureViet}
           onToggle={(v) => updateSettings({ pureViet: v })}
+          style={settings.vietStyle ?? 'natural'}
+          onStyle={(v) => updateSettings({ vietStyle: v })}
+          chapterIdx={pos.idx}
+          chapterCount={metas.length}
+          onOpenDictionary={() => {
+            setSheet(null);
+            router.push({ pathname: '/dictionary', params: { book: bookId } });
+          }}
           theme={theme}
           gemini={
             meta

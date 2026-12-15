@@ -128,6 +128,7 @@ export default function RootLayout() {
               <Stack.Screen name="import" options={{ title: 'Nhập ebook', presentation: 'modal' }} />
               <Stack.Screen name="processing" options={{ title: 'Đang xử lý' }} />
               <Stack.Screen name="settings" options={{ title: 'Cài đặt đọc' }} />
+              <Stack.Screen name="dictionary" options={{ title: 'Từ điển Thuần Việt' }} />
               <Stack.Screen name="book/[id]/index" options={{ title: '' }} />
               <Stack.Screen name="book/[id]/toc" options={{ title: 'Mục lục' }} />
               <Stack.Screen name="book/[id]/edit" options={{ title: 'Chỉnh sửa chương' }} />

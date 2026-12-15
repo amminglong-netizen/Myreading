@@ -1,3 +1,4 @@
+import type { ConvertStyle } from '../core/dict/types';
 /** Reader settings model, themes and font catalogue. */
 import { Platform } from 'react-native';
 
@@ -25,6 +26,8 @@ export interface ReaderSettings {
   keepAwake: boolean;
   /** Show chapters converted to natural Vietnamese ("thuần Việt", offline dictionary). */
   pureViet: boolean;
+  /** How freely Thuần Việt rewrites (see core/dict/types STYLES). */
+  vietStyle: ConvertStyle;
   /** Show the Gemini "dịch mượt" version of chapters when one exists. */
   showSmooth: boolean;
 }
@@ -47,6 +50,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   pageAnimation: true,
   keepAwake: true,
   pureViet: false,
+  vietStyle: 'natural',
   showSmooth: true,
 };
 

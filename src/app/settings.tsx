@@ -1,5 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { Row } from '@/ui/components';
 import { useSettings } from '@/stores';
 import { fontById, THEMES } from '@/reader/settings';
 import { ReadingSettingsPanel } from '@/reader/ReadingSettingsPanel';
@@ -26,6 +28,9 @@ export default function SettingsScreen() {
           numberOfLines={4}>
           {s.indent ? '  ' : ''}Gió núi thổi qua rặng tre, mặt hồ phẳng lặng như gương. Thiếu niên ngẩng đầu nhìn về phía xa, nơi mây trắng vờn quanh đỉnh núi.
         </Text>
+      </View>
+      <View style={{ backgroundColor: t.bg }}>
+        <Row icon="book-outline" title="Từ điển Thuần Việt" subtitle="Tìm, thêm, sửa, nhập/xuất từ điển — không cần mạng" onPress={() => router.push('/dictionary')} />
       </View>
       <ReadingSettingsPanel theme={t} />
     </View>

@@ -14,17 +14,18 @@ Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrom
 | Sao chép khoảng chương (`tests/copyRange.test.ts`) | `npm test` | ✅ 3/3 |
 | Trích nội dung trang web (`tests/webExtract.test.ts`) | `npm test` | ✅ 22/22 |
 | Nhập từ link + gói .novel.json (`tests/webImport.integration.test.ts`) | `npm test` | ✅ 11/11 |
-| Thuần Việt: từ điển, giữ hoa/thường, nguyên từ, luật ngữ pháp, từ điển riêng (`tests/thuanViet.test.ts`) | `npm test` | ✅ 9/9 |
+| Thuần Việt — bộ chuyển: khớp dài nhất, ưu tiên lớp, ngữ cảnh, kiểu chuyển, dấu câu, Unicode, chữ Hán, ánh xạ chọn chữ, chương lớn (`tests/thuanViet.test.ts`) | `npm test` | ✅ 21/21 |
+| Từ điển — 4 định dạng tệp, trùng/xung đột, vô hiệu bộ đệm, di chuyển dữ liệu cũ, lưu sau khởi động lại, nhập/xuất, sao lưu (`tests/dictionary.integration.test.ts`) | `npm test` | ✅ 13/13 |
 | Dịch mượt Gemini, API giả lập (`tests/gemini.test.ts`) | `npm test` | ✅ 10/10 |
 | Dịch mượt: máy chủ quá tải → thử lại, đổi model (`tests/geminiJob.integration.test.ts`) | `npm test` | ✅ 2/2 |
 | Runtime đọc truyện trong Chrome (`tests/browser/reader.browser.mjs`) | `npm run test:browser` | ✅ 17/17 |
-| Bản web end-to-end trong Chrome giả lập iPhone (`tests/browser/web-app.e2e.mjs`) | `node tests/browser/web-app.e2e.mjs` | ✅ 18/18 |
+| Bản web end-to-end trong Chrome giả lập iPhone (`tests/browser/web-app.e2e.mjs`) | `node tests/browser/web-app.e2e.mjs` | ✅ 19/19 |
 | Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 9/9 |
 | Bộ lọc kiểu “chế độ đọc” của Lấy truyện trên 10 bố cục trang (`tests/browser/grabber-extract.browser.mjs`) | `node tests/browser/grabber-extract.browser.mjs` | ✅ 10/10 |
 | Đóng gói Metro → Hermes bytecode iOS + Android | `npx expo export -p ios -p android` | ✅ iOS 9,4 MB · Android 9,6 MB |
 | expo-doctor | `npx expo-doctor` | 18/20 (2 mục cần mạng tới exp.host, không phải lỗi dự án) |
 
-**Tổng: 193 test tự động (139 Jest + 17 runtime đọc + 18 end-to-end bản web + 9 end-to-end Lấy truyện + 10 bố cục trang), tất cả đạt.**
+**Tổng: 219 test tự động (164 Jest + 17 runtime đọc + 19 end-to-end bản web + 9 end-to-end Lấy truyện + 10 bố cục trang), tất cả đạt.**
 
 Bản web được kiểm tra đúng như GitHub Pages phục vụ (đường dẫn `/Myreading/`, trang 404 dự phòng): mở trang gốc → thư viện trống,
 nhập PDF qua hộp chọn tệp, xử lý, mở sách, chạm cạnh lật trang, mục lục, chuyển cuộn dọc, tải lại trang vẫn đúng vị trí,
