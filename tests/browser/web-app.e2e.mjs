@@ -43,7 +43,7 @@ async function test(name, fn) {
     await fn();
     results.push(['PASS', name]);
   } catch (e) {
-    results.push(['FAIL', name, e.message.split('\n')[0]]);
+    results.push(['FAIL', name, e.message.split('\n').slice(0, 12).join(' ⏎ ')]);
   }
 }
 
@@ -210,14 +210,28 @@ await test('imports a novel from a chapter link (proxy mocked) and reads it', as
   await frame().locator('h1.ch-title', { hasText: 'Chương 402' }).waitFor({ timeout: 15000 });
 });
 
+// Opens the reader's Thuần Việt sheet (shows the top bar first if it is hidden).
+async function openViet() {
+  const b = page.getByRole('button', { name: 'Thuần Việt' });
+  for (let i = 0; i < 3; i++) {
+    if (!(await b.isVisible())) await page.mouse.click(195, 420);
+    try {
+      await b.click({ timeout: 4000 });
+      return;
+    } catch {
+      await page.waitForTimeout(500);
+    }
+  }
+  await b.click();
+}
+
 await test('Thuần Việt: offline conversion, style, quick edit while reading, switch off restores', async () => {
   let external = 0;
   const count = (r) => {
     if (!r.url().startsWith(origin)) external++;
   };
   page.on('request', count);
-  await page.mouse.click(195, 420);
-  await page.getByRole('button', { name: 'Thuần Việt' }).click();
+  await openViet();
   await page.getByRole('switch').first().click();
   await frame().locator('p', { hasText: 'còn có một phụ nữ trẻ tuổi' }).waitFor({ timeout: 10000 });
   await frame().locator('p', { hasText: 'Phương Bình gật đầu chào hỏi, thật ra trong lòng' }).waitFor({ timeout: 10000 });
@@ -252,8 +266,7 @@ await test('Thuần Việt: offline conversion, style, quick edit while reading,
   page.off('request', count);
 
   // Switch off: the original text comes back.
-  await page.mouse.click(195, 420);
-  await page.getByRole('button', { name: 'Thuần Việt' }).click();
+  await openViet();
   await page.getByRole('switch').first().click();
   await frame().locator('p', { hasText: 'còn có một nữ nhân trẻ tuổi' }).waitFor({ timeout: 10000 });
   await page.getByRole('switch').first().click();
@@ -324,6 +337,38 @@ await test('Dictionary screen: search, add, edit, switch off, import with previe
   await frame().locator('p', { hasText: 'em họ của ta, Diêu Đồng Đồng' }).waitFor({ timeout: 15000 });
 });
 
+await test('Nhập thêm chương: adds chapters from another file to an existing book', async () => {
+  await page.goto(`${origin}/${REPO}/web/`);
+  // the web novel (Thần Bí Khôi Phục, chương 402–405)
+  await page.getByRole('button', { name: 'Chi tiết sách' }).first().waitFor({ timeout: 15000 });
+  const n = await page.getByRole('button', { name: 'Chi tiết sách' }).count();
+  for (let i = 0; i < n; i++) {
+    await page.goto(`${origin}/${REPO}/web/`);
+    await page.getByRole('button', { name: 'Chi tiết sách' }).nth(i).click();
+    await page.getByText('Xoá sách').waitFor();
+    if (await page.getByText('Thần Bí Khôi Phục').count()) break;
+  }
+  const para = (k, n) => `Đoạn ${k} của chương ${n}: Phương Bình đi qua con hẻm quen thuộc, gió đêm thổi qua bãi đất trống của thành phố.`;
+  const txt = [405, 406, 407].map((n) => `Chương ${n}: Đêm dài ${n}\n\n${[1, 2, 3, 4, 5].map((k) => para(k, n)).join('\n\n')}`).join('\n\n');
+  const chooser = page.waitForEvent('filechooser', { timeout: 10000 });
+  await page.getByText('Nhập thêm chương').click();
+  await (await chooser).setFiles({ name: 'than-bi-406-407.txt', mimeType: 'text/plain', buffer: Buffer.from(txt, 'utf8') });
+  await page.getByText('than-bi-406-407.txt').waitFor({ timeout: 15000 });
+  await page.getByText('chương mới', { exact: true }).waitFor();
+  await page.getByText(/Chương mới được xếp theo số chương/).waitFor();
+  await shot('web-15-append.png');
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Thêm 2 chương' }).click();
+  await page.getByText(/^6 chương$/).first().waitFor({ timeout: 15000 });
+  await page.getByText('Mục lục').click();
+  await page.getByText('Chương 407: Đêm dài 407').waitFor({ timeout: 10000 });
+  await page.getByText('Chương 405: Ma Vật ẩn thân 405').waitFor();
+  // back to reading the book (the next test continues in the reader)
+  await page.goto(`${origin}/${REPO}/web/`);
+  await page.getByText('Thần Bí Khôi Phục', { exact: true }).first().click();
+  await frame().locator('p').first().waitFor({ timeout: 15000 });
+});
+
 await test('Gemini dịch mượt: free key, translate the chapter (API mocked), toggle', async () => {
   const seen = { key: null, model: null, prompt: '', thinking: null };
   await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
@@ -359,8 +404,7 @@ await test('Gemini dịch mượt: free key, translate the chapter (API mocked),
   });
   await page.reload();
   await frame().locator('p').first().waitFor({ timeout: 15000 });
-  await page.mouse.click(195, 420);
-  await page.getByRole('button', { name: 'Thuần Việt' }).click();
+  await openViet();
   await page.getByPlaceholder('Dán khoá Gemini (AIza…)').fill('AIzaSyTest-free-key-0123456789');
   await page.getByRole('button', { name: 'Lưu khoá Gemini' }).click();
   await page.getByRole('button', { name: 'Dịch mượt chương này' }).click();

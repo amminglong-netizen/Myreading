@@ -9,8 +9,10 @@ import { useJobs, useLibrary } from '@/stores';
 import { deleteBook, redetectChapters, reprocessBook, retryBook } from '@/services/processing';
 import { downloadMore, lastSourceNumber } from '@/services/webImport';
 import { getNextLink } from '@/services/webBooks';
+import { applyAppend, pickChapterFile, previewAppend, readChapterFile, type AppendPreview } from '@/services/appendChapters';
+import { formatRanges } from '@/core/chapters/append';
 import { BookCover } from '@/ui/BookCover';
-import { Badge, Button, Card, Divider, EmptyState, IconButton, ProgressBar, Row, Sheet, Txt } from '@/ui/components';
+import { Badge, Button, Card, Divider, EmptyState, IconButton, ProgressBar, Row, Segmented, Sheet, Txt } from '@/ui/components';
 import { formatBytes, formatCount, formatPercent, readingMinutes, relativeTime } from '@/ui/format';
 import { radius, space, useAppColors } from '@/ui/theme';
 
@@ -28,6 +30,9 @@ export default function BookDetailScreen() {
   const [author, setAuthor] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
+  const [append, setAppend] = useState<AppendPreview | null>(null);
+  const [appendMsg, setAppendMsg] = useState<string | null>(null);
+  const [dupMode, setDupMode] = useState<'skip' | 'replace'>('skip');
 
   const load = useCallback(async () => {
     const b = await BooksRepo.get(id);
@@ -108,6 +113,38 @@ export default function BookDetailScreen() {
         { text: 'Nhận diện lại', onPress: () => run('redetect', () => redetectChapters(book.id)) },
       ],
     );
+
+  // "Nhập thêm chương": read another file, preview, then add its chapters to this book.
+  const startAppend = async () => {
+    const file = await pickChapterFile().catch(() => null);
+    if (!file) return;
+    setBusy('append');
+    setAppendMsg('Đang đọc tệp…');
+    try {
+      const read = await readChapterFile(file, setAppendMsg);
+      if (!read.chapters.length) throw new Error('Không tìm thấy chương nào trong tệp.');
+      setDupMode('skip');
+      setAppend(await previewAppend(book.id, read));
+    } catch (e) {
+      Alert.alert('Không đọc được tệp', e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+      setAppendMsg(null);
+    }
+  };
+
+  const confirmAppend = () => {
+    const preview = append;
+    if (!preview) return;
+    run('append', async () => {
+      const r = await applyAppend(book.id, preview, dupMode);
+      setAppend(null);
+      Alert.alert(
+        'Đã nhập thêm chương',
+        [`Thêm ${r.added} chương${r.replaced ? `, thay ${r.replaced} chương` : ''}.`, `Sách giờ có ${r.total} chương.`].join(' '),
+      );
+    });
+  };
 
   const confirmReimport = () =>
     Alert.alert('Nhập lại từ tệp gốc?', 'Ứng dụng sẽ trích xuất lại toàn bộ văn bản từ bản sao đã lưu của tệp. Việc này có thể mất vài phút với sách lớn.', [
@@ -262,6 +299,18 @@ export default function BookDetailScreen() {
               <Divider inset={54} />
             </>
           ) : null}
+          {ready ? (
+            <>
+              <Row
+                icon="add-circle-outline"
+                title="Nhập thêm chương"
+                subtitle={busy === 'append' && appendMsg ? appendMsg : 'Thêm chương từ tệp khác (DOCX, TXT, EPUB, PDF, .novel.json)'}
+                onPress={busy ? undefined : startAppend}
+                right={busy === 'append' ? <Badge text="Đang đọc" tone="accent" /> : undefined}
+              />
+              <Divider inset={54} />
+            </>
+          ) : null}
           {!web ? <Row icon="refresh-outline" title="Nhập lại từ tệp gốc" onPress={confirmReimport} /> : null}
           {ready ? (
             <>
@@ -335,6 +384,68 @@ export default function BookDetailScreen() {
         </View>
       </Sheet>
 
+      <Sheet visible={!!append} onClose={() => setAppend(null)} title="Nhập thêm chương" height="80%">
+        {append ? (
+          <ScrollView contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.xl, gap: space.md }}>
+            <Card style={{ gap: 4 }}>
+              <Txt variant="headline" numberOfLines={2}>{append.file.fileName}</Txt>
+              <Txt variant="caption">
+                {append.file.chapters.length} chương trong tệp: {append.file.chapters[0]?.title} → {append.file.chapters[append.file.chapters.length - 1]?.title}
+              </Txt>
+            </Card>
+            <View style={styles.appendStats}>
+              <AppendStat n={append.plan.fresh.length} label="chương mới" />
+              <AppendStat n={append.plan.duplicates.length} label="đã có" />
+              <AppendStat n={append.existingCount} label="đang có" />
+            </View>
+            {append.plan.fresh.length ? (
+              <Txt variant="callout">
+                {append.plan.placement === 'number'
+                  ? `Chương mới được xếp theo số chương (${append.plan.fresh[0].title} → ${append.plan.fresh[append.plan.fresh.length - 1].title}).`
+                  : `Chương mới được thêm sau chương cuối${append.lastExisting ? ` (“${append.lastExisting}”)` : ''}.`}
+              </Txt>
+            ) : (
+              <Txt variant="callout">Mọi chương trong tệp đều đã có trong truyện.</Txt>
+            )}
+            {append.plan.gaps.length ? (
+              <Txt variant="caption" color={c.warning}>
+                Còn thiếu chương {formatRanges(append.plan.gaps.slice(0, 60))}
+                {append.plan.gaps.length > 60 ? '…' : ''}.
+              </Txt>
+            ) : null}
+            {append.plan.duplicates.length ? (
+              <>
+                <Txt variant="label">Chương đã có trong truyện</Txt>
+                <Segmented
+                  options={[
+                    { value: 'skip', label: 'Giữ bản cũ' },
+                    { value: 'replace', label: 'Thay bằng bản mới' },
+                  ]}
+                  value={dupMode}
+                  onChange={setDupMode}
+                />
+                <Txt variant="caption">
+                  {append.plan.duplicates.slice(0, 8).map((d) => d.existing.title).join(' · ')}
+                  {append.plan.duplicates.length > 8 ? ` … và ${append.plan.duplicates.length - 8} chương khác` : ''}
+                </Txt>
+              </>
+            ) : null}
+            <Button
+              title={
+                append.plan.fresh.length || (dupMode === 'replace' && append.plan.duplicates.length)
+                  ? `Thêm ${append.plan.fresh.length} chương${dupMode === 'replace' && append.plan.duplicates.length ? `, thay ${append.plan.duplicates.length}` : ''}`
+                  : 'Không có gì để thêm'
+              }
+              icon="checkmark"
+              loading={busy === 'append'}
+              disabled={!append.plan.fresh.length && !(dupMode === 'replace' && append.plan.duplicates.length)}
+              onPress={confirmAppend}
+            />
+            <Txt variant="caption">Vị trí đang đọc, dấu trang và các chương cũ được giữ nguyên.</Txt>
+          </ScrollView>
+        ) : null}
+      </Sheet>
+
       <Sheet visible={editing} onClose={() => setEditing(false)} title="Sửa thông tin sách">
         <View style={{ paddingHorizontal: space.lg, gap: space.md }}>
           <Txt variant="caption">Tên truyện</Txt>
@@ -345,6 +456,16 @@ export default function BookDetailScreen() {
         </View>
       </Sheet>
     </>
+  );
+}
+
+function AppendStat({ n, label }: { n: number; label: string }) {
+  const c = useAppColors();
+  return (
+    <View style={{ flex: 1, alignItems: 'center' }}>
+      <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{n}</Txt>
+      <Txt variant="caption" color={c.textSecondary}>{label}</Txt>
+    </View>
   );
 }
 
@@ -362,6 +483,7 @@ function Info({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
+  appendStats: { flexDirection: 'row' },
   hero: { flexDirection: 'row', gap: space.lg, alignItems: 'flex-start' },
   info: { flexDirection: 'row', alignItems: 'flex-start' },
   input: { borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: 12, fontSize: 16 },
