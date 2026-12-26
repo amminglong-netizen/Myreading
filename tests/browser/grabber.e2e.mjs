@@ -242,7 +242,29 @@ await test('on a non-chapter page it explains what to do', async () => {
   dialogs.length = 0;
   await runBookmarklet(fullCode);
   await page.waitForTimeout(300);
-  assert.match(dialogs[0] ?? '', /mở một trang CHƯƠNG/);
+  assert.match(dialogs[0] ?? '', /không giống trang CHƯƠNG/);
+});
+
+await test('"Chẩn đoán trang" saves a report of how the site serves its text', async () => {
+  await page.goto(`${siteOrigin}/truyen/than-bi-khoi-phuc/chuong-3`);
+  await runBookmarklet(shortCode);
+  const overlay = page.locator('#novel-reader-grabber');
+  await overlay.getByText('Trang này lấy bị lỗi? Chẩn đoán trang').click();
+  await overlay.getByText(/^Xong chẩn đoán/).waitFor({ timeout: 30000 });
+  const dl = page.waitForEvent('download');
+  await overlay.getByRole('button', { name: 'Tải tệp xuống' }).click();
+  const download = await dl;
+  assert.match(download.suggestedFilename(), /^chan-doan-.+\.json$/);
+  const path = join(dir, download.suggestedFilename());
+  await download.saveAs(path);
+  const r = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(r.kind, 'novel-reader-site-diagnosis');
+  assert.ok(r.live.paragraphs > 3, 'reads the live page');
+  assert.equal(r.sourceThisPage.status, 200);
+  assert.ok(r.sourceThisPage.extracted.paragraphs > 3, 'reads the page source');
+  assert.ok(r.sourceNextChapter?.status === 200, 'tries the next chapter');
+  assert.ok(Array.isArray(r.scripts.external) && Array.isArray(r.fonts.faces) && typeof r.hidden.count === 'number');
+  await page.keyboard.press('Escape');
 });
 
 async function importFile(path) {

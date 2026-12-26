@@ -11,6 +11,7 @@
 import { chapterUrl, parseChapterUrl, titleFromSlug, type ExtractedChapter } from '../core/web/extract';
 import { extractFromHtml, substantial } from './domExtract';
 import { buildPackage, packageFileName, type PackageChapter } from '../core/web/package';
+import { diagnose } from './diagnose';
 
 const ID = 'novel-reader-grabber';
 
@@ -101,6 +102,30 @@ function renderedChapter(url: string, n: number, slug: string | null): Promise<E
   });
 }
 
+/** Offers a file: share sheet (Safari: "Lưu vào Tệp") when available, plus a download button. */
+function offerFile(box: HTMLElement, blob: Blob, name: string, title: string) {
+  box.textContent = '';
+  const file = typeof File !== 'undefined' ? new File([blob], name, { type: blob.type }) : null;
+  if (file && navigator.canShare?.({ files: [file] })) {
+    const share = button('Lưu vào Tệp / Chia sẻ');
+    share.onclick = () => navigator.share({ files: [file], title }).catch(() => undefined);
+    box.appendChild(share);
+  }
+  const dl = button('Tải tệp xuống', !box.childElementCount);
+  dl.onclick = () => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+  box.appendChild(dl);
+  box.style.display = 'flex';
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Fetched = ExtractedChapter | 'not-found' | { failed: string };
@@ -135,7 +160,17 @@ function run() {
   if (document.getElementById(ID)) return;
   const parsed = parseChapterUrl(location.href);
   if (!parsed) {
-    alert('Novel Reader: hãy mở một trang CHƯƠNG truyện (link dạng …/chuong-123) rồi bấm lại dấu trang “Lấy truyện”.');
+    if (confirm('Novel Reader: link này không giống trang CHƯƠNG truyện (…/chuong-123).\n\nBấm OK để chẩn đoán trang (lưu một tệp gửi cho Claude), hoặc Huỷ.')) {
+      void diagnose(() => undefined).then((r) => {
+        const url = URL.createObjectURL(r.blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = r.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      });
+    }
     return;
   }
   // The open page only fills in the defaults; chapters themselves come from the page source.
@@ -276,27 +311,29 @@ function run() {
     const name = packageFileName(pkg, parsed.slug);
     const blob = new Blob([JSON.stringify(pkg)], { type: 'application/json' });
     status.textContent = `Xong ${got.length} chương${ended ? ` · ${ended}` : ''}. Lưu tệp rồi mở Novel Reader → Nhập ebook → Chọn tệp.`;
-
-    const file = typeof File !== 'undefined' ? new File([blob], name, { type: 'application/json' }) : null;
-    if (file && navigator.canShare?.({ files: [file] })) {
-      const share = button('Lưu vào Tệp / Chia sẻ');
-      share.onclick = () => navigator.share({ files: [file], title: pkg.title }).catch(() => undefined);
-      actions.appendChild(share);
-    }
-    const dl = button('Tải tệp xuống', !actions.childElementCount);
-    dl.onclick = () => {
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = name;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    };
-    actions.appendChild(dl);
-    actions.style.display = 'flex';
+    offerFile(actions, blob, name, pkg.title);
   };
+
+  // A site that doesn't grab well: record how it serves its text, for a site-specific fix.
+  const diag = el('button', { font: `14px ${font}`, background: 'none', border: '0', color: C.muted, textDecoration: 'underline', cursor: 'pointer', padding: '6px', alignSelf: 'center' }, 'Trang này lấy bị lỗi? Chẩn đoán trang');
+  diag.type = 'button';
+  diag.onclick = async () => {
+    diag.disabled = true;
+    start.disabled = true;
+    status.style.color = C.text;
+    try {
+      const r = await diagnose((m) => (status.textContent = m));
+      status.textContent = `Xong chẩn đoán. ${r.summary} Lưu tệp rồi gửi cho Claude.`;
+      offerFile(actions, r.blob, r.name, 'Chẩn đoán trang');
+    } catch (e) {
+      status.textContent = 'Không chẩn đoán được: ' + (e instanceof Error ? e.message : String(e));
+      status.style.color = C.danger;
+    } finally {
+      diag.disabled = false;
+      start.disabled = false;
+    }
+  };
+  card.appendChild(diag);
 
   document.body.appendChild(overlay);
 }

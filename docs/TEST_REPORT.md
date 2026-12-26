@@ -21,12 +21,12 @@ Ngày chạy: 01/12/2026 · Expo SDK 58 · React Native 0.88 · Node 22 · Chrom
 | Dịch mượt: máy chủ quá tải → thử lại, đổi model (`tests/geminiJob.integration.test.ts`) | `npm test` | ✅ 2/2 |
 | Runtime đọc truyện trong Chrome (`tests/browser/reader.browser.mjs`) | `npm run test:browser` | ✅ 17/17 |
 | Bản web end-to-end trong Chrome giả lập iPhone (`tests/browser/web-app.e2e.mjs`) | `node tests/browser/web-app.e2e.mjs` | ✅ 20/20 |
-| Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 9/9 |
+| Dấu trang “Lấy truyện” trên trang truyện giả lập + nhập gói vào app (`tests/browser/grabber.e2e.mjs`) | `npm run test:grabber` | ✅ 10/10 |
 | Bộ lọc kiểu “chế độ đọc” của Lấy truyện trên 10 bố cục trang (`tests/browser/grabber-extract.browser.mjs`) | `node tests/browser/grabber-extract.browser.mjs` | ✅ 10/10 |
 | Đóng gói Metro → Hermes bytecode iOS + Android | `npx expo export -p ios -p android` | ✅ iOS 9,4 MB · Android 9,6 MB |
 | expo-doctor | `npx expo-doctor` | 18/20 (2 mục cần mạng tới exp.host, không phải lỗi dự án) |
 
-**Tổng: 227 test tự động (171 Jest + 17 runtime đọc + 20 end-to-end bản web + 9 end-to-end Lấy truyện + 10 bố cục trang), tất cả đạt.**
+**Tổng: 228 test tự động (171 Jest + 17 runtime đọc + 20 end-to-end bản web + 10 end-to-end Lấy truyện + 10 bố cục trang), tất cả đạt.**
 
 Bản web được kiểm tra đúng như GitHub Pages phục vụ (đường dẫn `/Myreading/`, trang 404 dự phòng): mở trang gốc → thư viện trống,
 nhập PDF qua hộp chọn tệp, xử lý, mở sách, chạm cạnh lật trang, mục lục, chuyển cuộn dọc, tải lại trang vẫn đúng vị trí,
