@@ -81,6 +81,8 @@ function chapterPage(n) {
 // Sites whose chapter links carry the chapter's own title (apptruyenchu.app): a wrong link → HTTP 500.
 const TITLED = ['', 'ky-nang-tranh-hung', 'ngoai-mon-vien', 'thien-kieu-canh-tranh', 'ket-thuc-quyen-mot'];
 let locked = 0; // a chapter whose page has no story text (VIP / login)
+let hits = [];
+let limited429 = 0;
 const site = createServer((req, res) => {
   requests++;
   const t = /^\/truyen\/titled-demo\/chuong-(\d+)-([a-z-]+)$/.exec(req.url.split('?')[0]);
@@ -99,7 +101,15 @@ const site = createServer((req, res) => {
   const x = /^\/truyen\/nen-truyen\/chuong-(\d+)\/$/.exec(req.url.split('?')[0]);
   if (x) {
     const n = parseInt(x[1], 10);
-    if (n > 4) return res.writeHead(404, { 'content-type': 'text/html' }).end('<h1>404</h1>');
+    // Rate limit like xtruyen: more than 4 chapter pages within 2 s → 429 (Retry-After: 1).
+    const now = Date.now();
+    hits = hits.filter((t) => now - t < 2000);
+    if (hits.length >= 4) {
+      limited429++; if (process.env.DBG) console.log('429', req.url, Date.now() % 100000);
+      return res.writeHead(429, { 'content-type': 'text/html', 'retry-after': '1' }).end('<h1>429 Too Many Requests</h1>');
+    }
+    hits.push(now); if (process.env.DBG) console.log('200', req.url, Date.now() % 100000);
+    if (n > 6) return res.writeHead(404, { 'content-type': 'text/html' }).end('<h1>404</h1>');
     const all = paras(n);
     const head = all.slice(0, 3).map((p) => `<p>${p}</p>`).join('') + `<p>${all[3].slice(0, 40)}...</p>`;
     const rest = JSON.stringify(all.slice(3));
@@ -264,22 +274,28 @@ await test('on a non-chapter page it explains what to do', async () => {
   assert.match(dialogs[0] ?? '', /không giống trang CHƯƠNG/);
 });
 
-await test('xtruyen-style pages (source cut off, rest unpacked by the page script): whole chapters', async () => {
+await test('xtruyen-style pages (source cut off, rest unpacked by the page script, rate-limited with 429): whole chapters', async () => {
+  limited429 = 0;
   await page.goto(`${siteOrigin}/truyen/nen-truyen/chuong-1/`);
   await runBookmarklet(shortCode);
   const overlay = page.locator('#novel-reader-grabber');
   await overlay.getByText('Novel Reader · Lấy truyện').waitFor({ timeout: 10000 });
   await overlay.locator('input[type=number]').nth(1).fill('10');
   await overlay.getByRole('button', { name: 'Bắt đầu tải' }).click();
-  await overlay.getByText(/^Xong \d+ chương/).waitFor({ timeout: 60000 });
+  try {
+    await overlay.getByText(/^Xong \d+ chương/).waitFor({ timeout: 150000 });
+  } catch (e) {
+    throw new Error('status: ' + (await overlay.innerText()).replace(/\s+/g, ' ').slice(0, 400));
+  }
   const dl = page.waitForEvent('download');
   await overlay.getByRole('button', { name: 'Tải tệp xuống' }).click();
   const download = await dl;
   const path = join(dir, download.suggestedFilename());
   await download.saveAs(path);
   const pkg = JSON.parse(readFileSync(path, 'utf8'));
-  assert.deepEqual(pkg.chapters.map((c) => c.n), [1, 2, 3, 4]);
+  assert.deepEqual(pkg.chapters.map((c) => c.n), [1, 2, 3, 4, 5, 6]);
   for (const c of pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n), `chapter ${c.n}: the whole chapter, not just the part in the source`);
+  assert.ok(limited429 > 0, 'the site did refuse some requests (429), and the grabber waited and went on');
 });
 
 await test('"Chẩn đoán trang" saves a report of how the site serves its text', async () => {

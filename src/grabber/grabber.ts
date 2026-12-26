@@ -67,13 +67,13 @@ function numberInput(value: number): HTMLInputElement {
  * Story filled in by JavaScript (nothing in the page source): open the chapter in a hidden
  * same-origin frame and read it once its text has appeared.
  */
-function renderedChapter(url: string, n: number, slug: string | null): Promise<ExtractedChapter | null> {
+function renderedChapter(url: string, n: number, slug: string | null): Promise<ExtractedChapter | null | 'limited'> {
   return new Promise((resolve) => {
     const frame = el('iframe', { position: 'fixed', width: '400px', height: '700px', left: '-10000px', top: '0', opacity: '0', pointerEvents: 'none' });
     const started = Date.now();
     let loadedAt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (c: ExtractedChapter | null) => {
+    const finish = (c: ExtractedChapter | null | 'limited') => {
       clearTimeout(timer);
       frame.remove();
       resolve(c);
@@ -85,6 +85,8 @@ function renderedChapter(url: string, n: number, slug: string | null): Promise<E
       try {
         const doc = frame.contentDocument;
         if (doc?.body && loadedAt) {
+          // The site refused the page (read too fast): say so instead of waiting for text.
+          if (/\b(429|503)\b|too many requests|quá nhiều yêu cầu/i.test(`${doc.title} ${(doc.body.textContent ?? '').slice(0, 300)}`) && (doc.body.textContent ?? '').length < 2000) return finish('limited');
           const c = extractFromHtml(doc.documentElement.outerHTML, url, n, slug);
           const chars = storyChars(c);
           if (chars !== lastChars) {
@@ -143,25 +145,83 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Fetched = ExtractedChapter | 'not-found' | { failed: string };
 
+/**
+ * Sites that limit how fast pages are read answer 429/503. Then: wait as long as asked, and
+ * from there on read one chapter at a time with a pause in between (longer after each refusal).
+ */
+const pace = { single: false, gap: 0, bumped: 0, notify: (_msg: string) => {} };
+const BACKOFF = [8000, 15000, 25000, 40000, 60000, 60000];
+
+/** Once the site asked to slow down, page loads (source reads and frames) go one at a time, spaced out. */
+let lane: Promise<unknown> = Promise.resolve();
+function gently<T>(load: () => Promise<T>): Promise<T> {
+  if (!pace.single) return load();
+  const run = lane.then(async () => {
+    await sleep(pace.gap);
+    return load();
+  });
+  lane = run.catch(() => undefined);
+  return run;
+}
+
+async function waitOut(res: Response | null, attempt: number) {
+  pace.single = true;
+  // Several chapters may hit the limit together: slow down once per episode.
+  if (Date.now() - pace.bumped > 10000) {
+    pace.gap = Math.min(3000, Math.max(1500, Math.round(pace.gap * 1.5)));
+    pace.bumped = Date.now();
+  }
+  const asked = Number(res?.headers.get('retry-after'));
+  const ms = Number.isFinite(asked) && asked > 0 ? Math.min(asked * 1000, 120000) : BACKOFF[Math.min(attempt, BACKOFF.length - 1)];
+  for (let left = Math.ceil(ms / 1000); left > 0; left--) {
+    pace.notify(`Trang yêu cầu đọc chậm lại — chờ ${left} giây rồi tải tiếp…`);
+    await sleep(1000);
+  }
+}
+
 /** One chapter from its page source (retries; JS-rendered pages through a hidden frame). */
 async function fetchChapter(url: string, n: number, slug: string | null): Promise<Fetched> {
   let note = '';
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let limited = 0;
+  let renders = 0;
+  for (let attempt = 0; attempt < 3 + limited; attempt++) {
     try {
-      const res = await fetch(url, { credentials: 'include' });
+      const res = await gently(() => fetch(url, { credentials: 'include' }));
       if (res.status === 404 || res.status === 410) return 'not-found';
+      if ((res.status === 429 || res.status === 503) && limited < BACKOFF.length) {
+        await waitOut(res, limited++);
+        note = `trang báo lỗi ${res.status} (đọc quá nhanh)`;
+        continue;
+      }
       if (res.ok) {
         const html = await res.text();
         const c = extractFromHtml(html, url, n, slug);
         // Part of the chapter is filled in by the page's script: read it as the browser shows it.
         if (substantial(c) && (cutOff(c) || assemblesText(html))) {
-          const r = await renderedChapter(url, n, slug);
+          // Each chapter costs two page loads here: go gently from the start.
+          if (!pace.single) {
+            pace.single = true;
+            pace.gap = Math.max(pace.gap, 1200);
+          }
+          const r = await gently(() => renderedChapter(url, n, slug));
+          if (r === 'limited') {
+            if (limited < BACKOFF.length) await waitOut(null, limited++);
+            note = 'trang báo đọc quá nhanh';
+            continue;
+          }
           if (r && storyChars(r) >= storyChars(c)) return { ...r, nextUrl: r.nextUrl ?? c.nextUrl };
           if (!cutOff(c)) return c;
           note = 'chỉ đọc được phần đầu chương (phần sau do trang tự tải không hiện)';
         } else if (substantial(c)) return c;
-        else if (attempt === 0) {
-          const r = await renderedChapter(url, n, slug);
+        else if (renders < 1 + limited) {
+          // Nothing in the source: the page's script fills it in (first try, and after each wait).
+          renders++;
+          const r = await gently(() => renderedChapter(url, n, slug));
+          if (r === 'limited') {
+            if (limited < BACKOFF.length) await waitOut(null, limited++);
+            note = 'trang báo đọc quá nhanh';
+            continue;
+          }
           if (r) return r;
         }
         if (!note) note = 'trang không có nội dung chương (có thể chương bị khoá, cần đăng nhập, hoặc trang chặn tải nhanh)';
@@ -264,6 +324,7 @@ function run() {
     };
     progress.style.display = 'block';
     status.style.color = C.text;
+    pace.notify = (msg) => (status.textContent = msg);
     const got: PackageChapter[] = [];
     let ended = '';
     const total = b - a + 1;
@@ -289,10 +350,12 @@ function run() {
     };
     if (!parsed.titled) {
       // Links like …/chuong-123: 3 chapters at a time.
-      for (let n = a; n <= b && !stop && !ended; n += 3) {
-        const nums = [n, n + 1, n + 2].filter((k) => k <= b);
+      for (let n = a; n <= b && !stop && !ended; ) {
+        // 3 chapters at a time, or 1 once the site asked to slow down.
+        const nums = (pace.single ? [n] : [n, n + 1, n + 2]).filter((k) => k <= b);
         const results = await Promise.all(nums.map((k) => fetchChapter(k === parsed.number ? location.href : chapterUrl(parsed.template, k), k, parsed.slug)));
         for (let i = 0; i < results.length; i++) if (!accept(nums[i], results[i])) break;
+        n += nums.length;
         show();
       }
     } else if (a < parsed.number) {
