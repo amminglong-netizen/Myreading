@@ -93,6 +93,25 @@ const site = createServer((req, res) => {
       <div id="chapter-content">${paras(n).map((p) => `<p>${p}</p>`).join('')}</div><div class="nav">${next}</div></body></html>`,
     );
   }
+  // Like xtruyen.vn: the source holds the first part of the chapter, cut off with "…"; the
+  // page's script unpacks the rest into the page.
+  if (req.url === '/assets/js/pako.min.js') return res.writeHead(200, { 'content-type': 'text/javascript' }).end('window.pakoLoaded = true;');
+  const x = /^\/truyen\/nen-truyen\/chuong-(\d+)\/$/.exec(req.url.split('?')[0]);
+  if (x) {
+    const n = parseInt(x[1], 10);
+    if (n > 4) return res.writeHead(404, { 'content-type': 'text/html' }).end('<h1>404</h1>');
+    const all = paras(n);
+    const head = all.slice(0, 3).map((p) => `<p>${p}</p>`).join('') + `<p>${all[3].slice(0, 40)}...</p>`;
+    const rest = JSON.stringify(all.slice(3));
+    return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(
+      `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Truyện Nén - Chương ${n}: Nén ${n} | XT</title></head><body>
+      <h1>Chương ${n}: Nén ${n}</h1><div id="chapter-reading-content" class="text-left">${head}</div>
+      <a href="/truyen/nen-truyen/chuong-${n + 1}/">Chương sau</a>
+      <script src="/assets/js/pako.min.js"></script>
+      <script>setTimeout(() => { const c = document.getElementById('chapter-reading-content'); c.lastElementChild.remove(); for (const t of ${rest}) { const p = document.createElement('p'); p.textContent = t; c.appendChild(p); } }, 150);</script>
+      </body></html>`,
+    );
+  }
   const m = /^\/truyen\/than-bi-khoi-phuc\/chuong-(\d+)$/.exec(req.url.split('?')[0]);
   const n = m ? parseInt(m[1], 10) : 0;
   const last = wideRange ? 40 : LAST;
@@ -243,6 +262,24 @@ await test('on a non-chapter page it explains what to do', async () => {
   await runBookmarklet(fullCode);
   await page.waitForTimeout(300);
   assert.match(dialogs[0] ?? '', /không giống trang CHƯƠNG/);
+});
+
+await test('xtruyen-style pages (source cut off, rest unpacked by the page script): whole chapters', async () => {
+  await page.goto(`${siteOrigin}/truyen/nen-truyen/chuong-1/`);
+  await runBookmarklet(shortCode);
+  const overlay = page.locator('#novel-reader-grabber');
+  await overlay.getByText('Novel Reader · Lấy truyện').waitFor({ timeout: 10000 });
+  await overlay.locator('input[type=number]').nth(1).fill('10');
+  await overlay.getByRole('button', { name: 'Bắt đầu tải' }).click();
+  await overlay.getByText(/^Xong \d+ chương/).waitFor({ timeout: 60000 });
+  const dl = page.waitForEvent('download');
+  await overlay.getByRole('button', { name: 'Tải tệp xuống' }).click();
+  const download = await dl;
+  const path = join(dir, download.suggestedFilename());
+  await download.saveAs(path);
+  const pkg = JSON.parse(readFileSync(path, 'utf8'));
+  assert.deepEqual(pkg.chapters.map((c) => c.n), [1, 2, 3, 4]);
+  for (const c of pkg.chapters) assert.deepEqual(c.paragraphs, paras(c.n), `chapter ${c.n}: the whole chapter, not just the part in the source`);
 });
 
 await test('"Chẩn đoán trang" saves a report of how the site serves its text', async () => {

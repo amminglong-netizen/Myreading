@@ -78,12 +78,19 @@ function renderedChapter(url: string, n: number, slug: string | null): Promise<E
       frame.remove();
       resolve(c);
     };
+    // The page's script may still be adding text: accept once the story stopped growing.
+    let lastChars = -1;
+    let stableSince = 0;
     const poll = () => {
       try {
         const doc = frame.contentDocument;
         if (doc?.body && loadedAt) {
           const c = extractFromHtml(doc.documentElement.outerHTML, url, n, slug);
-          if (substantial(c)) return finish(c);
+          const chars = storyChars(c);
+          if (chars !== lastChars) {
+            lastChars = chars;
+            stableSince = Date.now();
+          } else if (substantial(c) && !cutOff(c) && Date.now() - stableSince >= 600) return finish(c);
         }
       } catch {
         return finish(null);
@@ -126,6 +133,12 @@ function offerFile(box: HTMLElement, blob: Blob, name: string, title: string) {
   box.style.display = 'flex';
 }
 
+const storyChars = (c: ExtractedChapter) => c.paragraphs.reduce((n, p) => n + p.length, 0);
+/** The last paragraph stops mid-sentence with "…": the rest is added by the page's script. */
+const cutOff = (c: ExtractedChapter) => /(\.\.\.|…)\s*$/.test(c.paragraphs[c.paragraphs.length - 1] ?? '') && !/[.!?…”"]\s*(\.\.\.|…)\s*$/.test(c.paragraphs[c.paragraphs.length - 1] ?? '');
+/** Pages that ship part of the chapter compressed and unpack it in the browser (e.g. xtruyen.vn). */
+const assemblesText = (html: string) => /<script[^>]+src=["'][^"']*pako[^"']*\.js/i.test(html);
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Fetched = ExtractedChapter | 'not-found' | { failed: string };
@@ -138,13 +151,20 @@ async function fetchChapter(url: string, n: number, slug: string | null): Promis
       const res = await fetch(url, { credentials: 'include' });
       if (res.status === 404 || res.status === 410) return 'not-found';
       if (res.ok) {
-        const c = extractFromHtml(await res.text(), url, n, slug);
-        if (substantial(c)) return c;
-        if (attempt === 0) {
+        const html = await res.text();
+        const c = extractFromHtml(html, url, n, slug);
+        // Part of the chapter is filled in by the page's script: read it as the browser shows it.
+        if (substantial(c) && (cutOff(c) || assemblesText(html))) {
+          const r = await renderedChapter(url, n, slug);
+          if (r && storyChars(r) >= storyChars(c)) return { ...r, nextUrl: r.nextUrl ?? c.nextUrl };
+          if (!cutOff(c)) return c;
+          note = 'chỉ đọc được phần đầu chương (phần sau do trang tự tải không hiện)';
+        } else if (substantial(c)) return c;
+        else if (attempt === 0) {
           const r = await renderedChapter(url, n, slug);
           if (r) return r;
         }
-        note = 'trang không có nội dung chương (có thể chương bị khoá, cần đăng nhập, hoặc trang chặn tải nhanh)';
+        if (!note) note = 'trang không có nội dung chương (có thể chương bị khoá, cần đăng nhập, hoặc trang chặn tải nhanh)';
       } else {
         note = `trang báo lỗi ${res.status}`;
       }
